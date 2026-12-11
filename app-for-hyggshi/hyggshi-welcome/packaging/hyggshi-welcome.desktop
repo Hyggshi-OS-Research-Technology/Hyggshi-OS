@@ -1,8 +1,9 @@
 [Desktop Entry]
 Type=Application
 Name=Hyggshi Welcome
-Name=Hyggshi Welcome
+Name[vi]=Chào mừng Hyggshi
 Comment=Quick configuration of Hyggshi OS for first-time users.
+Comment[vi]=Thiết lập nhanh Hyggshi OS cho người dùng mới.
 Exec=hyggshi-welcome
 Icon=hyggshi-welcome
 Terminal=false

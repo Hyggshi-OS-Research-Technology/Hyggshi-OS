@@ -4,10 +4,12 @@
 
 #include <QApplication>
 #include <QCheckBox>
+#include <QCloseEvent>
 #include <QColor>
 #include <QComboBox>
 #include <QDesktopServices>
 #include <QDir>
+#include <QEventLoop>
 #include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
@@ -25,6 +27,8 @@
 #include <QRegularExpression>
 #include <QScrollArea>
 #include <QSignalBlocker>
+#include <QTimer>
+#include <QTranslator>
 #include <QScreen>
 #include <QSettings>
 #include <QStandardPaths>
@@ -151,12 +155,18 @@ QStringList debianTestRepoLines(const QString &profile) {
   };
 }
 
+QStringList commandOutput(const QString &program, const QStringList &args, int timeout = 1400);
+
+// Sets a gsettings key only when that schema/key exists on this machine, so
+// a missing desktop schema (e.g. Cinnamon keys on GNOME) never prints errors
+// or triggers a "schema not installed" abort.
 void setGsettings(const QString &schema, const QString &key, const QString &value) {
   if (!hasExecutable("gsettings")) return;
+  if (!commandOutput("gsettings", {"list-keys", schema}, 1500).contains(key)) return;
   QProcess::execute("gsettings", {"set", schema, key, value});
 }
 
-QStringList commandOutput(const QString &program, const QStringList &args, int timeout = 1400) {
+QStringList commandOutput(const QString &program, const QStringList &args, int timeout) {
   QProcess process;
   process.start(program, args);
   if (!process.waitForFinished(timeout)) {
@@ -168,18 +178,136 @@ QStringList commandOutput(const QString &program, const QStringList &args, int t
   return QString::fromLocal8Bit(output).split('\n', Qt::SkipEmptyParts);
 }
 
+QTranslator *g_viTranslator = nullptr;
+
+const QStringList &catalogDirs() {
+  static const QStringList dirs = [] {
+    QStringList d;
+    // Test/packaging override.
+    const QString extra = qEnvironmentVariable("HYGGSHI_WELCOME_I18N_DIR");
+    if (!extra.isEmpty()) d << extra;
+    d << QCoreApplication::applicationDirPath() + "/../share/hyggshi/welcome/i18n"
+      << QStringLiteral("/usr/share/hyggshi/welcome/i18n")
+      << QStringLiteral("/usr/local/share/hyggshi/welcome/i18n");
+    return d;
+  }();
+  return dirs;
+}
+
+// Package set of each install profile. "custom" has no fixed set: it keeps
+// whatever the user ticked on the Software page.
+QStringList packagesForProfile(const QString &profile) {
+  if (profile == "full") {
+    return {"ffmpeg", "vlc", "libreoffice", "unattended-upgrades", "thunderbird",
+            "krita", "virt-manager", "keepassxc", "git", "curl", "htop",
+            "com.google.Chrome", "com.visualstudio.code", "org.gimp.GIMP",
+            "org.inkscape.Inkscape", "com.obsproject.Studio"};
+  }
+  if (profile == "normal") return {"ffmpeg", "vlc", "libreoffice"};
+  return {};
+}
+
+// Runs a program while keeping the Qt event loop alive, so the window keeps
+// repainting (and can show progress) during long apt/flatpak/pkexec runs
+// instead of freezing. Returns the exit code, or -1 when the program could
+// not be started or crashed.
+int runWithEventLoop(const QString &program, const QStringList &args) {
+  QProcess process;
+  QEventLoop loop;
+  QObject::connect(&process,
+                   QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished),
+                   &loop, &QEventLoop::quit);
+  process.start(program, args);
+  if (!process.waitForStarted(5000)) return -1;
+  if (process.state() != QProcess::NotRunning) loop.exec();
+  return process.exitStatus() == QProcess::NormalExit ? process.exitCode() : -1;
+}
+
+bool canRunPrivileged() { return geteuid() == 0 || hasExecutable("pkexec"); }
+
+// Root (live ISO session) runs the script directly; a regular user goes
+// through pkexec (polkit shows the password prompt).
+int runPrivileged(const QString &script) {
+  if (geteuid() == 0) return runWithEventLoop("sh", {"-c", script});
+  return runWithEventLoop("pkexec", {"sh", "-c", script});
+}
+
+// pkexec exit codes: 126 = authentication dismissed/denied, 127 = not authorized.
+bool isAuthDenied(int rc) { return rc == 126 || rc == 127; }
+
 }  // namespace
 
+bool MainWindow::vietnameseAvailable() {
+  QTranslator probe;
+  for (const QString &dir : catalogDirs()) {
+    if (probe.load(QStringLiteral("hyggshi-welcome_vi"), dir)) return true;
+  }
+  return false;
+}
+
+// GUI language of the wizard ONLY (the system language stays owned by the
+// Calamares locale module / the desktop's Region & Language settings).
+// Priority: HYGGSHI_WELCOME_LANG env > language picked on the Welcome page
+// (welcome.conf: ui/language) > English. Vietnamese needs its .qm catalog;
+// without it the answer is always English.
+QString MainWindow::preferredLanguage() {
+  QString lang = qEnvironmentVariable("HYGGSHI_WELCOME_LANG").trimmed().toLower();
+  if (lang.isEmpty()) {
+    lang = QSettings(preferencesPath(), QSettings::IniFormat)
+               .value("ui/language", "en").toString().toLower();
+  }
+  return (lang == "vi" && vietnameseAvailable()) ? QStringLiteral("vi") : QStringLiteral("en");
+}
+
+bool MainWindow::installLanguage(const QString &code) {
+  if (g_viTranslator) {
+    qApp->removeTranslator(g_viTranslator);
+    delete g_viTranslator;
+    g_viTranslator = nullptr;
+  }
+  if (code != "vi") return true;  // English is the source language
+  auto *translator = new QTranslator(qApp);
+  for (const QString &dir : catalogDirs()) {
+    if (translator->load(QStringLiteral("hyggshi-welcome_vi"), dir)) {
+      qApp->installTranslator(translator);
+      g_viTranslator = translator;
+      return true;
+    }
+  }
+  delete translator;
+  return false;
+}
+
 MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
-  setWindowTitle(tr("Welcome to Hyggshi OS"));
   setMinimumSize(720, 480);
   resize(kPreferredWidth, kPreferredHeight);
 
   loadPreferences();
+  m_language = g_viTranslator ? QStringLiteral("vi") : QStringLiteral("en");
 
   QFont initialFont = qApp->font();
   initialFont.setPointSize(m_largeText ? 12 : 10);
   qApp->setFont(initialFont);
+
+  buildUi(0);
+
+  if (QScreen *screen = QGuiApplication::primaryScreen()) {
+    const QRect available = screen->availableGeometry();
+    const int width = qMin(kPreferredWidth, available.width() - 40);
+    const int height = qMin(kPreferredHeight, available.height() - 40);
+    if (width >= minimumWidth() && height >= minimumHeight()) resize(width, height);
+    move(available.center() - rect().center());
+  }
+}
+
+// (Re)builds every page. Called once at startup and again when the user
+// switches language, because the tr() texts are fixed when a page is built.
+// All wizard state lives in the m_* members, so nothing the user chose is
+// lost by rebuilding.
+void MainWindow::buildUi(int startIndex) {
+  setWindowTitle(tr("Welcome to Hyggshi OS"));
+  m_dots.clear();
+  m_softwareChecks.clear();
 
   auto *central = new QWidget;
   auto *rootLayout = new QVBoxLayout(central);
@@ -200,21 +328,26 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
 
   rootLayout->addWidget(m_stack, 1);
   rootLayout->addWidget(buildNavBar(), 0);
-  setCentralWidget(central);
+  setCentralWidget(central);  // the previous central widget is deleted
 
   connect(m_stack, &SlideStackedWidget::animationFinished, this,
           &MainWindow::updateNavState);
+  m_stack->setCurrentIndex(qBound(0, startIndex, int(kPageCount) - 1));
   updateNavState();
   refreshNetworkStatus();
   refreshSystemStatus();
+}
 
-  if (QScreen *screen = QGuiApplication::primaryScreen()) {
-    const QRect available = screen->availableGeometry();
-    const int width = qMin(kPreferredWidth, available.width() - 40);
-    const int height = qMin(kPreferredHeight, available.height() - 40);
-    if (width >= minimumWidth() && height >= minimumHeight()) resize(width, height);
-    move(available.center() - rect().center());
+void MainWindow::changeLanguage(const QString &code) {
+  if (code == m_language || m_busy) return;
+  if (!installLanguage(code)) {
+    installLanguage(m_language);
+    return;
   }
+  m_language = code;
+  QDir().mkpath(configDirectory());
+  QSettings(preferencesPath(), QSettings::IniFormat).setValue("ui/language", code);
+  buildUi(m_stack ? m_stack->currentIndex() : 0);
 }
 
 void MainWindow::loadPreferences() {
@@ -252,17 +385,7 @@ void MainWindow::loadPreferences() {
       m_selectedWallpaper != "/usr/share/backgrounds/hyggshi/wallpaper.png") {
     m_selectedWallpaper = "/usr/share/backgrounds/hyggshi/Verdant-Valley.png";
   }
-  if (m_selectedSoftware.isEmpty() && m_installProfile == "normal") {
-    m_selectedSoftware << "ffmpeg" << "vlc" << "libreoffice";
-  }
-  if (m_selectedSoftware.isEmpty() && m_installProfile == "full") {
-    m_selectedSoftware << "ffmpeg" << "vlc" << "libreoffice"
-                       << "unattended-upgrades" << "thunderbird" << "krita"
-                       << "virt-manager" << "keepassxc" << "git" << "curl" << "htop"
-                       << "com.google.Chrome" << "com.visualstudio.code"
-                       << "org.gimp.GIMP" << "org.inkscape.Inkscape"
-                       << "com.obsproject.Studio";
-  }
+  if (m_selectedSoftware.isEmpty()) m_selectedSoftware = packagesForProfile(m_installProfile);
 
   if (m_selectedTheme != "light" && m_selectedTheme != "dark" &&
       m_selectedTheme != "auto" && m_selectedTheme != "custom") {
@@ -314,10 +437,29 @@ QWidget *MainWindow::buildWelcomePage() {
   subtitle->setStyleSheet("font-size:13px; color:#9aa0ab;");
   subtitle->setWordWrap(true);
 
+  // Language list. Names are always shown in their own language. Hidden when
+  // there is no Vietnamese catalog (nothing to choose from).
+  m_langBox = new QComboBox;
+  m_langBox->setFixedWidth(200);
+  m_langBox->setCursor(Qt::PointingHandCursor);
+  m_langBox->setToolTip(tr("Language of this wizard only. The system language is set in the desktop's Region & Language settings."));
+  m_langBox->addItem(QStringLiteral("English"), "en");
+  m_langBox->addItem(QStringLiteral("Tiếng Việt"), "vi");
+  m_langBox->setCurrentIndex(m_langBox->findData(m_language));
+  m_langBox->setVisible(vietnameseAvailable());
+  connect(m_langBox, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int index) {
+    if (index < 0) return;
+    const QString code = m_langBox->itemData(index).toString();
+    // Deferred: the rebuild deletes this very combo box.
+    QTimer::singleShot(0, this, [this, code]() { changeLanguage(code); });
+  });
+
   layout->addStretch(1);
   layout->addWidget(logo);
   layout->addWidget(title);
   layout->addWidget(subtitle);
+  layout->addSpacing(10);
+  layout->addWidget(m_langBox, 0, Qt::AlignHCenter);
   layout->addStretch(2);
   return page;
 }
@@ -626,6 +768,15 @@ QWidget *MainWindow::buildThemePage() {
   m_customThemeBox = new QComboBox;
   const QStringList installedThemes = listInstalledThemes();
   if (installedThemes.isEmpty()) {
+    // Nothing to pick: the "Custom" card would apply an empty theme name.
+    if (QAbstractButton *customCard = m_themeGroup->button(3)) {
+      customCard->setEnabled(false);
+      customCard->setToolTip(tr("No themes found in ~/.themes"));
+    }
+    if (m_selectedTheme == "custom") {
+      m_selectedTheme = "auto";
+      if (QAbstractButton *autoCard = m_themeGroup->button(2)) autoCard->setChecked(true);
+    }
     m_customThemeBox->addItem(tr("No themes found in ~/.themes"), QString());
     m_customThemeBox->setEnabled(false);
   } else {
@@ -785,19 +936,9 @@ QWidget *MainWindow::buildSoftwarePage() {
             if (index < 0) return;
             m_installProfile = m_installProfileBox->itemData(index).toString();
             if (m_installProfile == "full" || m_installProfile == "minimal" || m_installProfile == "normal") {
-              QStringList desired;
-              if (m_installProfile == "full") {
-                // Full profile: useful desktop set, but do not install every
-                // mutually alternative office/browser package at once.
-                desired << "ffmpeg" << "vlc" << "libreoffice"
-                        << "unattended-upgrades" << "thunderbird" << "krita"
-                        << "virt-manager" << "keepassxc" << "git" << "curl" << "htop"
-                        << "com.google.Chrome" << "com.visualstudio.code"
-                        << "org.gimp.GIMP" << "org.inkscape.Inkscape"
-                        << "com.obsproject.Studio";
-              } else if (m_installProfile == "normal") {
-                desired << "ffmpeg" << "vlc" << "libreoffice";
-              }
+              // Full profile: useful desktop set, but do not install every
+              // mutually alternative office/browser package at once.
+              const QStringList desired = packagesForProfile(m_installProfile);
               {
                 const QSignalBlocker blocker(m_installProfileBox);
                 Q_UNUSED(blocker);
@@ -826,26 +967,26 @@ QWidget *MainWindow::buildSoftwarePage() {
 
   struct SoftwareOpt { const char *id; const char *label; const char *type; const char *group; };
   QVector<SoftwareOpt> options = {
-      {"ffmpeg", "Multimedia codecs (FFmpeg)", "apt", ""},
-      {"vlc", "VLC — media player", "apt", "media"},
-      {"libreoffice", "LibreOffice — office suite", "apt", "office"},
-      {"unattended-upgrades", "Automatic updates (unattended-upgrades)", "apt", ""},
-      {"thunderbird", "Thunderbird", "apt", ""},
-      {"krita", "Krita", "apt", ""},
-      {"virt-manager", "Virtual Machine Manager", "apt", ""},
-      {"keepassxc", "KeePassXC", "apt", ""},
-      {"git", "Git", "apt", ""},
-      {"curl", "cURL", "apt", ""},
-      {"htop", "Htop", "apt", ""},
-      {"org.libreoffice.LibreOffice", "LibreOffice (Flatpak)", "flatpak", "office"},
-      {"org.onlyoffice.desktopeditors", "ONLYOFFICE Desktop Editors", "flatpak", "office"},
-      {"com.wps.Office", "WPS Office", "flatpak", "office"},
-      {"com.google.Chrome", "Google Chrome", "flatpak", "browser"},
-      {"com.visualstudio.code", "Visual Studio Code", "flatpak", ""},
-      {"org.videolan.VLC", "VLC (Flatpak)", "flatpak", "media"},
-      {"org.gimp.GIMP", "GIMP", "flatpak", ""},
-      {"org.inkscape.Inkscape", "Inkscape", "flatpak", ""},
-      {"com.obsproject.Studio", "OBS Studio", "flatpak", ""},
+      {"ffmpeg", QT_TR_NOOP("Multimedia codecs (FFmpeg)"), "apt", ""},
+      {"vlc", QT_TR_NOOP("VLC — media player"), "apt", "media"},
+      {"libreoffice", QT_TR_NOOP("LibreOffice — office suite"), "apt", "office"},
+      {"unattended-upgrades", QT_TR_NOOP("Automatic updates (unattended-upgrades)"), "apt", ""},
+      {"thunderbird", QT_TR_NOOP("Thunderbird"), "apt", ""},
+      {"krita", QT_TR_NOOP("Krita"), "apt", ""},
+      {"virt-manager", QT_TR_NOOP("Virtual Machine Manager"), "apt", ""},
+      {"keepassxc", QT_TR_NOOP("KeePassXC"), "apt", ""},
+      {"git", QT_TR_NOOP("Git"), "apt", ""},
+      {"curl", QT_TR_NOOP("cURL"), "apt", ""},
+      {"htop", QT_TR_NOOP("Htop"), "apt", ""},
+      {"org.libreoffice.LibreOffice", QT_TR_NOOP("LibreOffice (Flatpak)"), "flatpak", "office"},
+      {"org.onlyoffice.desktopeditors", QT_TR_NOOP("ONLYOFFICE Desktop Editors"), "flatpak", "office"},
+      {"com.wps.Office", QT_TR_NOOP("WPS Office"), "flatpak", "office"},
+      {"com.google.Chrome", QT_TR_NOOP("Google Chrome"), "flatpak", "browser"},
+      {"com.visualstudio.code", QT_TR_NOOP("Visual Studio Code"), "flatpak", ""},
+      {"org.videolan.VLC", QT_TR_NOOP("VLC (Flatpak)"), "flatpak", "media"},
+      {"org.gimp.GIMP", QT_TR_NOOP("GIMP"), "flatpak", ""},
+      {"org.inkscape.Inkscape", QT_TR_NOOP("Inkscape"), "flatpak", ""},
+      {"com.obsproject.Studio", QT_TR_NOOP("OBS Studio"), "flatpak", ""},
   };
 
   // Debian Testing: adds 2 extra "heavy" options — the latest kernel and
@@ -856,21 +997,21 @@ QWidget *MainWindow::buildSoftwarePage() {
   // a single DE, so there's no reason to list all 6 other DEs that don't
   // exist on the machine.
   if (isDebian) {
-    options.push_back({"linux-image-amd64", "Latest Linux kernel (Debian Testing)", "apt", "kernel"});
+    options.push_back({"linux-image-amd64", QT_TR_NOOP("Latest Linux kernel (Debian Testing)"), "apt", "kernel"});
 
     const QString curDesktop = qEnvironmentVariable("XDG_CURRENT_DESKTOP").toLower();
     if (curDesktop.contains("cinnamon")) {
-      options.push_back({"cinnamon-desktop-environment", "Latest Cinnamon (Debian Testing)", "apt", "de"});
+      options.push_back({"cinnamon-desktop-environment", QT_TR_NOOP("Latest Cinnamon (Debian Testing)"), "apt", "de"});
     } else if (curDesktop.contains("xfce")) {
-      options.push_back({"task-xfce-desktop", "Latest XFCE (Debian Testing)", "apt", "de"});
+      options.push_back({"task-xfce-desktop", QT_TR_NOOP("Latest XFCE (Debian Testing)"), "apt", "de"});
     } else if (curDesktop.contains("kde") || curDesktop.contains("plasma")) {
-      options.push_back({"kde-plasma-desktop", "Latest KDE Plasma (Debian Testing)", "apt", "de"});
+      options.push_back({"kde-plasma-desktop", QT_TR_NOOP("Latest KDE Plasma (Debian Testing)"), "apt", "de"});
     } else if (curDesktop.contains("gnome")) {
-      options.push_back({"gnome-session", "Latest GNOME (Debian Testing)", "apt", "de"});
+      options.push_back({"gnome-session", QT_TR_NOOP("Latest GNOME (Debian Testing)"), "apt", "de"});
     } else if (curDesktop.contains("mate")) {
-      options.push_back({"mate-desktop-environment", "Latest MATE (Debian Testing)", "apt", "de"});
+      options.push_back({"mate-desktop-environment", QT_TR_NOOP("Latest MATE (Debian Testing)"), "apt", "de"});
     } else if (curDesktop.contains("lxqt")) {
-      options.push_back({"lxqt", "Latest LXQt (Debian Testing)", "apt", "de"});
+      options.push_back({"lxqt", QT_TR_NOOP("Latest LXQt (Debian Testing)"), "apt", "de"});
     }
   }
 
@@ -886,9 +1027,7 @@ QWidget *MainWindow::buildSoftwarePage() {
     }
     check->setChecked(m_selectedSoftware.contains(QString::fromLatin1(opt.id)) ||
                       (m_installProfile == "normal" &&
-                       (QString::fromLatin1(opt.id) == "ffmpeg" ||
-                        QString::fromLatin1(opt.id) == "vlc" ||
-                        QString::fromLatin1(opt.id) == "libreoffice")));
+                       packagesForProfile("normal").contains(QString::fromLatin1(opt.id))));
     m_softwareChecks.push_back(check);
     connect(check, &QCheckBox::toggled, this, [this, check](bool checked) {
       if (checked) {
@@ -926,6 +1065,8 @@ QWidget *MainWindow::buildSoftwarePage() {
   }
   listLayout->addStretch(1);
   scroll->setWidget(list);
+  updateSoftwareGating();
+  connect(testingBox, &QCheckBox::toggled, this, [this](bool) { updateSoftwareGating(); });
 
   m_softwareStatus = new QLabel(tr("Packages will be installed when you click 'Get started' at the end of Welcome."));
   m_softwareStatus->setWordWrap(true);
@@ -944,6 +1085,33 @@ QWidget *MainWindow::buildSoftwarePage() {
   outer->addWidget(scroll, 1);
   outer->addWidget(m_softwareStatus);
   return page;
+}
+
+// The "latest kernel" / "latest desktop" entries only make sense with Debian
+// Testing (their tooltip says so), so they stay greyed out and unticked
+// until "Use Debian Testing packages" is enabled.
+void MainWindow::updateSoftwareGating() {
+  const bool testingOn = m_debianTesting && isDebianSystem();
+  bool changed = false;
+  for (QCheckBox *check : m_softwareChecks) {
+    const QString group = check->property("group").toString();
+    if (group != "kernel" && group != "de") continue;
+    check->setEnabled(testingOn);
+    if (!testingOn && check->isChecked()) {
+      const QSignalBlocker blocker(check);
+      Q_UNUSED(blocker);
+      check->setChecked(false);
+      changed = true;
+    }
+  }
+  if (changed) {
+    QStringList packages;
+    for (QCheckBox *item : m_softwareChecks) {
+      if (item->isChecked()) packages << item->property("packageName").toString();
+    }
+    m_selectedSoftware = packages;
+    savePreferences();
+  }
 }
 
 QWidget *MainWindow::buildAccessibilityPage() {
@@ -994,6 +1162,7 @@ QWidget *MainWindow::buildSystemCheckPage() {
   m_systemStatus = new QLabel;
   m_systemStatus->setWordWrap(true);
   m_systemStatus->setTextFormat(Qt::RichText);
+  m_systemStatus->setAlignment(Qt::AlignTop | Qt::AlignLeft);
   m_systemStatus->setStyleSheet("font-size:12px; color:#d8dbe1; padding:14px; border:1px solid #2c2f38; border-radius:8px;");
 
   auto *refresh = new QPushButton(tr("Check again"));
@@ -1178,9 +1347,18 @@ QWidget *MainWindow::buildNavBar() {
     dotsRow->addWidget(dot);
   }
 
+  // Shown instead of the progress dots while setup is being applied.
+  m_busyLabel = new QLabel;
+  m_busyLabel->setAlignment(Qt::AlignCenter);
+  m_busyLabel->setStyleSheet("color:#9aa0ab; font-size:12px; background:transparent; border:none;");
+  m_busyLabel->setVisible(false);
+  dotsRow->addWidget(m_busyLabel);
+
   m_skipBtn = new QPushButton(tr("Skip"));
   m_skipBtn->setCursor(Qt::PointingHandCursor);
-  connect(m_skipBtn, &QPushButton::clicked, this, &MainWindow::finishSetup);
+  m_skipBtn->setToolTip(tr("Finish now with the current choices. No software is installed."));
+  // Lambda on purpose: clicked(bool) must not leak into finishSetup's flag.
+  connect(m_skipBtn, &QPushButton::clicked, this, [this]() { finishSetup(false); });
 
   m_nextBtn = new QPushButton(tr("Continue"));
   m_nextBtn->setCursor(Qt::PointingHandCursor);
@@ -1196,6 +1374,37 @@ QWidget *MainWindow::buildNavBar() {
   return bar;
 }
 
+void MainWindow::closeEvent(QCloseEvent *event) {
+  if (m_busy) {
+    event->ignore();
+    return;
+  }
+  QMainWindow::closeEvent(event);
+}
+
+// Locks the wizard while privileged work runs: the page is disabled (no
+// re-entrant clicks), the nav buttons are greyed and the progress dots are
+// replaced by a one-line status.
+void MainWindow::setBusy(bool busy, const QString &text) {
+  m_busy = busy;
+  if (m_busyLabel) {
+    m_busyLabel->setText(text);
+    m_busyLabel->setVisible(busy);
+  }
+  for (QLabel *dot : m_dots) dot->setVisible(!busy);
+  if (m_stack) m_stack->setEnabled(!busy);
+  updateNavState();
+  qApp->processEvents();
+}
+
+// Progress text goes to the Software page's status line, and also to the
+// nav bar while the wizard is locked (the user is usually on another page).
+void MainWindow::reportProgress(const QString &text) {
+  if (m_softwareStatus) m_softwareStatus->setText(text);
+  if (m_busy && m_busyLabel) m_busyLabel->setText(text.section('\n', 0, 0));
+  qApp->processEvents();
+}
+
 void MainWindow::updateDots(int index) {
   for (int i = 0; i < m_dots.size(); ++i) {
     m_dots[i]->setStyleSheet(QString("border-radius:4px; background:%1;")
@@ -1207,7 +1416,7 @@ void MainWindow::updateNavState() {
   if (!m_stack || !m_backBtn || !m_skipBtn || !m_nextBtn) return;
   const int index = m_stack->currentIndex();
   const bool isLast = index == m_stack->count() - 1;
-  const bool busy = m_stack->isAnimating();
+  const bool busy = m_stack->isAnimating() || m_busy;
   m_backBtn->setEnabled(index > 0 && !busy);
   m_backBtn->setVisible(index > 0);
   m_skipBtn->setVisible(!isLast);
@@ -1220,7 +1429,7 @@ void MainWindow::updateNavState() {
 }
 
 void MainWindow::goNext() {
-  if (!m_stack || m_stack->isAnimating()) return;
+  if (!m_stack || m_stack->isAnimating() || m_busy) return;
   const int index = m_stack->currentIndex();
   if (index == m_stack->count() - 1) {
     finishSetup();
@@ -1240,7 +1449,7 @@ void MainWindow::goNext() {
 }
 
 void MainWindow::goBack() {
-  if (!m_stack || m_stack->isAnimating()) return;
+  if (!m_stack || m_stack->isAnimating() || m_busy) return;
   const int index = m_stack->currentIndex();
   if (index <= 0) return;
   m_stack->slideToIndex(index - 1);
@@ -1250,16 +1459,41 @@ void MainWindow::goBack() {
 void MainWindow::applyAccessibility() {
   savePreferences();
   const QString desktop = qEnvironmentVariable("XDG_CURRENT_DESKTOP").toLower();
-  if (m_reducedMotion && hasExecutable("gsettings")) {
-    if (desktop.contains("gnome")) setGsettings("org.gnome.desktop.interface", "enable-animations", "false");
-    else if (desktop.contains("cinnamon")) setGsettings("org.cinnamon.desktop.interface", "enable-animations", "false");
+  const bool cinnamon = desktop.contains("cinnamon");
+  const bool gnome = desktop.contains("gnome");
+  const bool mate = desktop.contains("mate");
+  const bool xfce = desktop.contains("xfce");
+  const bool haveXfconf = hasExecutable("xfconf-query");
+
+  // Reduce motion: written both ways (it mirrors a checkbox the user saw).
+  if (hasExecutable("gsettings")) {
+    const QString animations = m_reducedMotion ? "false" : "true";
+    if (gnome) setGsettings("org.gnome.desktop.interface", "enable-animations", animations);
+    else if (cinnamon) setGsettings("org.cinnamon.desktop.interface", "enable-animations", animations);
   }
-  if (!m_reducedMotion && hasExecutable("gsettings")) {
-    if (desktop.contains("gnome")) setGsettings("org.gnome.desktop.interface", "enable-animations", "true");
-    else if (desktop.contains("cinnamon")) setGsettings("org.cinnamon.desktop.interface", "enable-animations", "true");
+
+  // High contrast and larger text are only pushed to the system when the
+  // user turned them ON: leaving the boxes unticked must never overwrite a
+  // contrast/scaling choice the user (or the installer) already made.
+  if (m_highContrast) {
+    if (gnome) {
+      setGsettings("org.gnome.desktop.a11y.interface", "high-contrast", "true");
+      setGsettings("org.gnome.desktop.a11y", "always-show-universal-access-status", "true");
+    } else if (cinnamon) {
+      setGsettings("org.cinnamon.desktop.a11y.interface", "high-contrast", "true");
+    } else if (mate) {
+      setGsettings("org.mate.interface", "gtk-theme", "HighContrast");
+    } else if (xfce && haveXfconf) {
+      QProcess::execute("xfconf-query", {"-c", "xsettings", "-p", "/Net/ThemeName", "-n", "-t", "string", "-s", "HighContrast"});
+    }
   }
-  if (m_highContrast && hasExecutable("gsettings") && desktop.contains("gnome")) {
-    setGsettings("org.gnome.desktop.a11y", "always-show-universal-access-status", "true");
+  if (m_largeText) {
+    if (gnome) setGsettings("org.gnome.desktop.interface", "text-scaling-factor", "1.25");
+    else if (cinnamon) setGsettings("org.cinnamon.desktop.interface", "text-scaling-factor", "1.25");
+    else if (xfce && haveXfconf) {
+      // 96 dpi * 1.25
+      QProcess::execute("xfconf-query", {"-c", "xsettings", "-p", "/Xft/DPI", "-n", "-t", "int", "-s", "120"});
+    }
   }
 
   QFont font = qApp->font();
@@ -1282,7 +1516,7 @@ void MainWindow::applyAccessibility() {
 //      Icon/SystemAccount lines are removed then the new keys are
 //      appended — this file always has exactly one [User] section, so
 //      the append still lands in the right section.
-void MainWindow::applyProfileChanges() {
+QString MainWindow::profilePrivilegedScript() {
   const QString userName = loginUserName();
   const QString home = QDir::homePath();
 
@@ -1308,12 +1542,7 @@ void MainWindow::applyProfileChanges() {
   QString desiredName = m_profileFullName.trimmed();
   if (desiredName.size() > 64) desiredName = desiredName.left(64);
   const bool nameChanged = !desiredName.isEmpty() && desiredName != loginGecos();
-  if (!nameChanged && !faceWritten) return;
-
-  // Root (live ISO session) runs sh directly; a regular user goes through
-  // pkexec. No pkexec -> skip the system part, ~/.face above still takes effect.
-  const bool asRoot = (geteuid() == 0);
-  if (!asRoot && !hasExecutable("pkexec")) return;
+  if (!nameChanged && !faceWritten) return {};
 
   QStringList script;
   if (nameChanged) {
@@ -1339,11 +1568,7 @@ void MainWindow::applyProfileChanges() {
     };
     script << asScript.join("; ");
   }
-  if (script.isEmpty()) return;
-
-  const QString joined = script.join("; ");
-  if (asRoot) QProcess::execute("sh", {"-c", joined});
-  else QProcess::execute("pkexec", {"sh", "-c", joined});
+  return script.join("; ");
 }
 
 void MainWindow::refreshNetworkStatus() {
@@ -1415,36 +1640,84 @@ void MainWindow::setUpdateStatus(const QString &text) {
   if (m_updateStatus) m_updateStatus->setText(text);
 }
 
+// Interprets the output of the distro's update-listing tool. Exit codes
+// differ per tool, so each one is handled on its own:
+//   apt-get -s upgrade : always 0; "Inst <pkg> ..." lines are the updates
+//   checkupdates (Arch): 0 = updates listed, 2 = none
+//   dnf check-update   : 100 = updates listed, 0 = none
+//   zypper list-updates: 0; table rows starting with "v |" are the updates
+// Returns the number of pending updates, or -1 when the tool itself failed.
+static int countPendingUpdates(const QString &program, int exitCode, const QString &out) {
+  const QStringList lines = out.split('\n', Qt::SkipEmptyParts);
+  if (program == "apt-get") {
+    if (exitCode != 0) return -1;
+    int n = 0;
+    for (const QString &line : lines) if (line.startsWith("Inst ")) ++n;
+    return n;
+  }
+  if (program == "checkupdates") {
+    if (exitCode == 2) return 0;
+    return exitCode == 0 ? int(lines.size()) : -1;
+  }
+  if (program == "dnf") {
+    if (exitCode == 0) return 0;
+    if (exitCode != 100) return -1;
+    int n = 0;
+    // Package rows look like "name.arch   version   repo"; stop at the
+    // "Obsoleting Packages" section.
+    for (const QString &line : lines) {
+      if (line.startsWith("Obsoleting")) break;
+      if (line.split(QRegularExpression("\\s+"), Qt::SkipEmptyParts).size() == 3) ++n;
+    }
+    return qMax(n, 1);
+  }
+  if (program == "zypper") {
+    if (exitCode != 0) return -1;
+    int n = 0;
+    for (const QString &line : lines) if (line.startsWith("v |")) ++n;
+    return n;
+  }
+  return -1;
+}
+
 void MainWindow::checkForUpdates() {
   if (!m_updateCheckBtn || !m_updateStatus) return;
-  m_updateCheckBtn->setEnabled(false);
-  setUpdateStatus(tr("Checking..."));
 
-  auto *process = new QProcess(this);
   QString program;
   QStringList args;
   if (hasExecutable("checkupdates")) { program = "checkupdates"; }
   else if (hasExecutable("apt-get")) { program = "apt-get"; args = {"-s", "upgrade"}; }
   else if (hasExecutable("dnf")) { program = "dnf"; args = {"-q", "check-update"}; }
   else if (hasExecutable("zypper")) { program = "zypper"; args = {"--non-interactive", "list-updates"}; }
-  else if (hasExecutable("pacman") && hasExecutable("checkupdates")) { program = "checkupdates"; }
 
   if (program.isEmpty()) {
     setUpdateStatus(tr("No update-checking tool found. Please use the desktop's System Updater."));
-    m_updateCheckBtn->setEnabled(true);
-    process->deleteLater();
     return;
   }
 
+  m_updateCheckBtn->setEnabled(false);
+  setUpdateStatus(tr("Checking..."));
+
+  auto *process = new QProcess(this);
+  connect(process, &QProcess::errorOccurred, this,
+          [this, process](QProcess::ProcessError error) {
+            if (error != QProcess::FailedToStart) return;
+            m_updateCheckBtn->setEnabled(true);
+            setUpdateStatus(tr("Couldn't complete the update check."));
+            process->deleteLater();
+          });
   connect(process, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this,
-          [this, process](int exitCode, QProcess::ExitStatus status) {
+          [this, process, program](int exitCode, QProcess::ExitStatus status) {
             const QString out = QString::fromLocal8Bit(process->readAllStandardOutput()).trimmed();
             const QString err = QString::fromLocal8Bit(process->readAllStandardError()).trimmed();
             m_updateCheckBtn->setEnabled(true);
-            if (status != QProcess::NormalExit) setUpdateStatus(tr("Couldn't complete the update check."));
-            else if (exitCode == 0) setUpdateStatus(out.isEmpty() ? tr("✓ No packages need updating.") : tr("✓ The update tool returned:\n%1").arg(out.left(1200)));
-            else if (exitCode == 100 && err.isEmpty()) setUpdateStatus(tr("Packages need updating. Open System Updater for details."));
-            else setUpdateStatus(err.isEmpty() ? tr("Couldn't determine the update status.") : err.left(1200));
+            const int pending = status == QProcess::NormalExit
+                                    ? countPendingUpdates(program, exitCode, out)
+                                    : -1;
+            if (pending == 0) setUpdateStatus(tr("✓ No packages need updating."));
+            else if (pending > 0) setUpdateStatus(tr("%n package(s) can be updated. Open System Updater to install them.", "", pending));
+            else if (status != QProcess::NormalExit) setUpdateStatus(tr("Couldn't complete the update check."));
+            else setUpdateStatus(err.isEmpty() ? tr("Couldn't determine the update status.") : err.left(600));
             process->deleteLater();
           });
   process->start(program, args);
@@ -1513,12 +1786,9 @@ void MainWindow::saveFirstRunState(bool completed) {
 }
 
 void MainWindow::applyDebianTestProfile(const QString &profile) {
-  if (!isDebianSystem()) return;
-  if (!hasExecutable("pkexec")) {
-    if (m_softwareStatus) {
-      m_softwareStatus->setText(
-          tr("pkexec not found; can't switch the root apt repository to profile '%1'.").arg(profile));
-    }
+  if (!isDebianSystem() || m_busy) return;
+  if (!canRunPrivileged()) {
+    reportProgress(tr("pkexec not found; can't switch the root apt repository to profile '%1'.").arg(profile));
     return;
   }
 
@@ -1531,30 +1801,34 @@ void MainWindow::applyDebianTestProfile(const QString &profile) {
   // in [package-debian-test.<profile>] of config.ini) then runs apt-get
   // update right away so the user sees any error (bad mirror, no network...)
   // while still in Welcome, instead of only discovering it at the next
-  // system update.
-  const QString command = printfArgs.join(' ') + " > /etc/apt/sources.list && apt-get update";
+  // system update. The old file is kept as sources.list.hyggshi-bak and
+  // restored if apt-get update fails, so a bad mirror can't leave the
+  // machine without a working package source.
+  const QString command =
+      "cp -a /etc/apt/sources.list /etc/apt/sources.list.hyggshi-bak 2>/dev/null || true; " +
+      printfArgs.join(' ') + " > /etc/apt/sources.list && "
+      "{ apt-get update || { mv -f /etc/apt/sources.list.hyggshi-bak /etc/apt/sources.list 2>/dev/null; exit 1; }; }";
 
-  if (m_softwareStatus) {
-    m_softwareStatus->setText(
-        tr("Switching the root apt repository to profile '%1'. An admin password may be required...").arg(profile));
-    qApp->processEvents();
-  }
+  setBusy(true, tr("Switching the apt repository..."));
+  reportProgress(
+      tr("Switching the root apt repository to profile '%1'. An admin password may be required...").arg(profile));
+  const int rc = runPrivileged(command);
+  setBusy(false);
 
-  const int rc = QProcess::execute("pkexec", {"sh", "-c", command});
-  if (m_softwareStatus) {
-    if (rc == 0) {
-      m_softwareStatus->setText(
-          tr("OK: /etc/apt/sources.list switched to profile '%1' and the package list was updated.").arg(profile));
-    } else {
-      m_softwareStatus->setText(
-          tr("⚠ Switching the root apt repository to '%1' failed (rc=%2). sources.list may not have changed, or apt-get update failed — check your network/mirror.")
-              .arg(profile)
-              .arg(rc));
-    }
+  if (rc == 0) {
+    reportProgress(
+        tr("OK: /etc/apt/sources.list switched to profile '%1' and the package list was updated.").arg(profile));
+  } else if (isAuthDenied(rc)) {
+    reportProgress(tr("Administrator authorization was cancelled. The apt repository was not changed."));
+  } else {
+    reportProgress(
+        tr("⚠ Switching the root apt repository to '%1' failed (rc=%2). The previous sources.list was restored — check your network/mirror.")
+            .arg(profile)
+            .arg(rc));
   }
 }
 
-bool MainWindow::installSelectedSoftware() {
+QString MainWindow::softwareInstallScript() {
   QStringList aptPackages;
   QStringList flatpakApps;
   QSet<QString> seenApt;
@@ -1575,39 +1849,25 @@ bool MainWindow::installSelectedSoftware() {
 
   // Profiles are resolved here too, so changing profile and restarting
   // Welcome does not leave an inconsistent package list behind.
-  if (m_installProfile == "minimal") {
-    // No additional applications.
-  } else if (m_installProfile == "normal") {
-    addApt("ffmpeg");
-    addApt("vlc");
-    addApt("libreoffice");
-  } else {
-    for (const QString &item : m_selectedSoftware) {
-      if (item.contains('.') && !item.startsWith("/")) addFlatpak(item);
-      else addApt(item);
-    }
+  // minimal -> nothing, normal -> the fixed basic set, full/custom -> the
+  // list the user ticked (full pre-fills it on the Software page).
+  const QStringList wanted = (m_installProfile == "minimal" || m_installProfile == "normal")
+                                 ? packagesForProfile(m_installProfile)
+                                 : m_selectedSoftware;
+  const bool testingActive = m_debianTesting && isDebianSystem();
+  for (const QString &item : wanted) {
+    if (item.contains('.') && !item.startsWith("/")) addFlatpak(item);
+    else addApt(item);
   }
 
-  if (aptPackages.isEmpty() && flatpakApps.isEmpty()) return true;
+  if (aptPackages.isEmpty() && flatpakApps.isEmpty()) return {};
 
-  if (!hasExecutable("pkexec")) {
-    if (m_softwareStatus) m_softwareStatus->setText(tr("pkexec not found; skipping installation of additional software."));
-    return false;
-  }
-
-  if (m_softwareStatus) {
-    m_softwareStatus->setText(tr("Installing software. An admin password may be required...\n\nAPT packages: %1\nFlatpak apps: %2")
-                                  .arg(aptPackages.join(", "), flatpakApps.join(", ")));
-    qApp->processEvents();
-  }
+  reportProgress(tr("Installing software. An admin password may be required...\n\nAPT packages: %1\nFlatpak apps: %2")
+                     .arg(aptPackages.join(", "), flatpakApps.join(", ")));
 
   // All identifiers originate from the fixed UI list, but quote them anyway
-  // before passing the combined command through pkexec/sh.
-  auto shellQuote = [](const QString &value) {
-    QString out = value;
-    out.replace("'", "'\\''");
-    return "'" + out + "'";
-  };
+  // before passing the combined script through pkexec/sh.
+  auto shellQuote = [](const QString &value) { return shellQuoteArg(value); };
 
   // Packages that intentionally pull a large dependency closure when
   // installed from Debian Testing — a newer kernel or a whole desktop
@@ -1628,9 +1888,12 @@ bool MainWindow::installSelectedSoftware() {
       "lxqt",
   };
 
+  // The whole job is ONE shell script (one polkit prompt). `set -e` makes
+  // any failing step abort it with that step's exit code.
   QStringList commands;
+  commands << "set -e";
   if (!aptPackages.isEmpty()) {
-    if (m_debianTesting && isDebianSystem()) {
+    if (testingActive) {
       QStringList strictPackages, heavyPackages;
       for (const QString &pkg : aptPackages) {
         (kHeavyTestingPackages.contains(pkg) ? heavyPackages : strictPackages) << pkg;
@@ -1645,20 +1908,35 @@ bool MainWindow::installSelectedSoftware() {
       if (!strictPackages.isEmpty()) {
         QStringList quoted;
         for (const QString &pkg : strictPackages) quoted << shellQuote(pkg);
+        const QString selectedShell = quoted.join(" ");
         // Selective Testing: simulate first and refuse to proceed if an
         // already-installed package outside the user's explicit selection
         // would be upgraded from Stable to Testing. This protects the stable
         // base (systemd, libc, Cinnamon, core libraries, etc.).
-        const QString selectedShell = quoted.join(" ");
-        commands << "printf '%s\n' " + selectedShell + " > /tmp/hyggshi-testing-selected";
-        commands << "if ! SIM=$(apt-get -s -t testing install " + selectedShell + "); then "
-                      "echo 'HYGGSHI-TESTING-BLOCK: apt simulation failed; no packages were changed.' >&2; exit 41; fi; "
-                      "printf '%s\n' \"$SIM\" | awk '/^Inst / && /\[.*\] \\(/ && /\(testing/ {print $2}' > /tmp/hyggshi-testing-upgrades; "
-                      "if grep -Fvx -f /tmp/hyggshi-testing-selected /tmp/hyggshi-testing-upgrades > /tmp/hyggshi-testing-bad; then "
-                      "echo 'HYGGSHI-TESTING-BLOCK: Stable package would be upgraded from Testing:' >&2; cat /tmp/hyggshi-testing-bad >&2; "
-                      "echo 'HYGGSHI-TESTING-BLOCK: select fewer packages or install them without Debian Testing.' >&2; exit 42; fi";
-        commands << "rm -f /tmp/hyggshi-testing-selected /tmp/hyggshi-testing-upgrades /tmp/hyggshi-testing-bad";
-        commands << "apt-get install -y -t testing " + selectedShell;
+        //
+        // `apt-get -s` prints upgrades as
+        //     Inst <pkg> [<old-version>] (<new-version> <origin> [<arch>])
+        // (fresh installs have no [<old-version>] part). Only the upgrade
+        // lines whose origin mentions "testing" count. Raw string on
+        // purpose: the awk regexes need their backslashes intact, and the
+        // scratch files live in a private mktemp dir (never predictable
+        // /tmp names written as root).
+        commands << QStringLiteral(
+                        R"SH(T=$(mktemp -d) || exit 41
+trap 'rm -rf "$T"' EXIT
+printf '%s\n' )SH") + selectedShell + QStringLiteral(R"SH( > "$T/selected"
+if ! SIM=$(apt-get -s -t testing install )SH") + selectedShell + QStringLiteral(R"SH(); then
+  echo 'HYGGSHI-TESTING-BLOCK: apt simulation failed; no packages were changed.' >&2
+  exit 41
+fi
+printf '%s\n' "$SIM" | awk '/^Inst / && /\[[^]]*\] \(/ && /testing/ {print $2}' > "$T/upgrades"
+if grep -Fvx -f "$T/selected" "$T/upgrades" > "$T/bad"; then
+  echo 'HYGGSHI-TESTING-BLOCK: Stable package would be upgraded from Testing:' >&2
+  cat "$T/bad" >&2
+  echo 'HYGGSHI-TESTING-BLOCK: select fewer packages or install them without Debian Testing.' >&2
+  exit 42
+fi
+apt-get install -y -t testing )SH") + selectedShell;
       }
 
       if (!heavyPackages.isEmpty()) {
@@ -1669,8 +1947,16 @@ bool MainWindow::installSelectedSoftware() {
       }
     } else {
       QStringList quoted;
-      for (const QString &pkg : aptPackages) quoted << shellQuote(pkg);
-      commands << "apt-get update && apt-get install -y " + quoted.join(' ');
+      for (const QString &pkg : aptPackages) {
+        // Kernel / DE metapackages are only offered for Debian Testing; never
+        // pull them from Stable by accident.
+        if (kHeavyTestingPackages.contains(pkg)) continue;
+        quoted << shellQuote(pkg);
+      }
+      if (!quoted.isEmpty()) {
+        commands << "apt-get update";
+        commands << "apt-get install -y " + quoted.join(' ');
+      }
     }
   }
   if (!flatpakApps.isEmpty()) {
@@ -1679,28 +1965,58 @@ bool MainWindow::installSelectedSoftware() {
     // Repair stale system refs/cache and ensure FUSE is available before
     // installing runtimes. This avoids the common revokefs-fuse mount error
     // after an interrupted first download on a fresh ISO.
-    commands << "modprobe fuse 2>/dev/null || true; flatpak --system repair || true; flatpak --system remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo && flatpak --system install -y flathub " + quoted.join(' ');
+    commands << "modprobe fuse 2>/dev/null || true";
+    commands << "flatpak --system repair || true";
+    commands << "flatpak --system remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo";
+    commands << "flatpak --system install -y flathub " + quoted.join(' ');
   }
 
-  const int rc = QProcess::execute("pkexec", {"sh", "-c", commands.join(" && ")});
-  if (rc != 0) {
-    if (m_softwareStatus) {
-      if (rc == 42) {
-        m_softwareStatus->setText(tr("⚠ Debian Testing was blocked: the package you selected would upgrade an existing Stable package to Testing. The Stable system was left unchanged. Please select fewer packages or turn off Debian Testing."));
-      } else if (rc == 41) {
-        m_softwareStatus->setText(tr("Couldn't pre-check the Debian Testing change. No packages were installed."));
-      } else {
-        m_softwareStatus->setText(tr("One or more software packages couldn't be installed. Check your Internet connection and try again in Hyggshi Welcome."));
-      }
-    }
-    return false;
-  }
-  if (m_softwareStatus) m_softwareStatus->setText(tr("✓ Additional software installed successfully."));
-  return true;
+  return commands.size() > 1 ? commands.join("\n") : QString();
 }
 
-void MainWindow::finishSetup() {
-  if (!m_stack || m_stack->isAnimating()) return;
+// ONE privileged run (= one polkit password prompt) for everything Welcome
+// needs root for: the account profile (chfn + AccountsService icon) and the
+// software install. The profile part is best-effort and can never stop the
+// install; the install part aborts on its first failing step (`set -e`).
+void MainWindow::applyPrivilegedChanges(bool installSoftware) {
+  const QString profileScript = profilePrivilegedScript();
+  const QString softwareScript = installSoftware ? softwareInstallScript() : QString();
+  if (profileScript.isEmpty() && softwareScript.isEmpty()) return;
+
+  if (!canRunPrivileged()) {
+    // ~/.face was already written without root; only the system part is skipped.
+    if (!softwareScript.isEmpty())
+      reportProgress(tr("pkexec not found; skipping installation of additional software."));
+    return;
+  }
+
+  QStringList parts;
+  if (!profileScript.isEmpty()) parts << "( " + profileScript + " ) || true";
+  if (!softwareScript.isEmpty()) parts << softwareScript;
+  const int rc = runPrivileged(parts.join("\n"));
+
+  if (softwareScript.isEmpty()) return;  // profile-only: stay silent, as before
+  if (rc != 0) {
+    if (rc == 42) {
+      reportProgress(tr("⚠ Debian Testing was blocked: the package you selected would upgrade an existing Stable package to Testing. The Stable system was left unchanged. Please select fewer packages or turn off Debian Testing."));
+    } else if (rc == 41) {
+      reportProgress(tr("Couldn't pre-check the Debian Testing change. No packages were installed."));
+    } else if (isAuthDenied(rc)) {
+      reportProgress(tr("Administrator authorization was cancelled. No software was installed."));
+    } else {
+      reportProgress(tr("One or more software packages couldn't be installed. Check your Internet connection and try again in Hyggshi Welcome."));
+    }
+    return;
+  }
+  reportProgress(tr("✓ Additional software installed successfully."));
+}
+
+void MainWindow::finishSetup(bool installSoftware) {
+  if (!m_stack || m_stack->isAnimating() || m_busy) return;
+
+  // Everything below can take a while (polkit prompts, apt, flatpak). Lock
+  // the wizard and show progress instead of letting the window freeze.
+  setBusy(true, tr("Applying your settings..."));
 
   const QString desktop = qEnvironmentVariable("XDG_CURRENT_DESKTOP").toLower();
   const bool useCustomTheme =
@@ -1789,8 +2105,8 @@ void MainWindow::finishSetup() {
   // Settings changes them afterwards) — see the note on the WizardPage enum.
   applyAccessibility();
   savePreferences();
-  applyProfileChanges();
-  installSelectedSoftware();
+  reportProgress(tr("Applying your profile..."));
+  applyPrivilegedChanges(installSoftware);
   savePreferences();
 
   const QString themeCfg = configDirectory() + "/theme.conf";
@@ -1808,6 +2124,7 @@ void MainWindow::finishSetup() {
 
   const bool dontAskAgain = m_dontAskAgainChk == nullptr || m_dontAskAgainChk->isChecked();
   saveFirstRunState(dontAskAgain);
+  setBusy(false);
   qApp->quit();
 }
 

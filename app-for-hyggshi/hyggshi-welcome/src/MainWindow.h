@@ -2,6 +2,7 @@
 
 #include <QButtonGroup>
 #include <QCheckBox>
+#include <QCloseEvent>
 #include <QComboBox>
 #include <QLabel>
 #include <QLineEdit>
@@ -19,6 +20,16 @@ class MainWindow : public QMainWindow {
  public:
   explicit MainWindow(QWidget *parent = nullptr);
 
+  // GUI language of the wizard ("en" or "vi"). See MainWindow.cpp.
+  static QString preferredLanguage();
+  static bool installLanguage(const QString &code);
+  static bool vietnameseAvailable();
+
+ protected:
+  // Ignores window-close requests while privileged work (apt/flatpak/chfn)
+  // is running, so the install can't be orphaned half-way.
+  void closeEvent(QCloseEvent *event) override;
+
  private:
   struct ThemeOpt {
     QString id;
@@ -31,6 +42,10 @@ class MainWindow : public QMainWindow {
   QPushButton *m_backBtn = nullptr;
   QPushButton *m_skipBtn = nullptr;
   QPushButton *m_nextBtn = nullptr;
+  QLabel *m_busyLabel = nullptr;
+  QComboBox *m_langBox = nullptr;
+  QString m_language = "en";
+  bool m_busy = false;
 
   QButtonGroup *m_themeGroup = nullptr;
   QComboBox *m_customThemeBox = nullptr;
@@ -105,13 +120,16 @@ class MainWindow : public QMainWindow {
   void loadPreferences();
   void savePreferences() const;
   void applyAccessibility();
-  void applyProfileChanges();
+  QString profilePrivilegedScript();
   void pickProfileAvatar();
   void updateProfileAvatarPreview();
   QPixmap renderProfileAvatarPixmap(int size) const;
   static QString loginUserName();
   static QString loginGecos();
-  bool installSelectedSoftware();
+  QString softwareInstallScript();
+  void applyPrivilegedChanges(bool installSoftware);
+  void buildUi(int startIndex);
+  void changeLanguage(const QString &code);
   void applyDebianTestProfile(const QString &profile);
   void refreshNetworkStatus();
   void refreshSystemStatus();
@@ -122,7 +140,12 @@ class MainWindow : public QMainWindow {
   void updateDots(int index);
   void goNext();
   void goBack();
-  void finishSetup();
+  // installSoftware=false is used by "Skip": it still saves the preferences
+  // and applies theme/accessibility/profile, but never runs apt/flatpak.
+  void finishSetup(bool installSoftware = true);
+  void setBusy(bool busy, const QString &text = QString());
+  void reportProgress(const QString &text);
+  void updateSoftwareGating();
   void applyWallpaper(const QString &wallpaperPath);
   QString resolveAutoWallpaper() const;
   QStringList listInstalledThemes() const;
