@@ -1,8 +1,9 @@
 [Desktop Entry]
 Type=Application
 Name=Hyggshi Welcome
-Name=Hyggshi Welcome
+Name[vi]=Chào mừng Hyggshi
 Comment=Automatically open Hyggshi Welcome for each user who hasn't completed the initial setup
+Comment[vi]=Tự động mở Hyggshi Welcome cho người dùng chưa hoàn tất thiết lập ban đầu
 Exec=hyggshi-welcome
 TryExec=hyggshi-welcome
 Icon=hyggshi-welcome

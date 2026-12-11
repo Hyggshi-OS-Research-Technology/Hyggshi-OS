@@ -21,13 +21,16 @@ apt-get update
 if ! apt-get install -y cmake build-essential qt6-base-dev; then
   echo "qt6-base-dev không có sẵn (base distro/codename cũ) — fallback sang Qt5."
   apt-get install -y cmake build-essential qtbase5-dev qt5-qmake
-  # lrelease cho catalog tiếng Anh (translations/*.ts -> .qm). TÙY CHỌN:
-  # CMakeLists tự bỏ qua bước .qm nếu thiếu, app chỉ còn tiếng Việt —
+  # lrelease cho catalog tiếng Việt (translations/*.ts -> .qm). TÙY CHỌN:
+  # CMakeLists tự bỏ qua bước .qm nếu thiếu, app chỉ còn tiếng Anh —
   # tuyệt đối không để thiếu tool làm fail cả bước build welcome.
   apt-get install -y qttools5-dev-tools > /dev/null 2>&1 || true
 else
-  # qt6-l10n-tools chứa lrelease của Qt 6 (bookworm/trixie/ubuntu đều có).
-  apt-get install -y qt6-l10n-tools > /dev/null 2>&1 || true
+  # qt6-l10n-tools chứa binary lrelease của Qt 6, còn qt6-tools-dev chứa
+  # Qt6LinguistToolsConfig.cmake mà CMakeLists dùng để find_package —
+  # thiếu gói thứ hai thì CMake báo "LinguistTools not found" và lặng lẽ
+  # bỏ qua .qm dù lrelease đã có (bookworm/trixie/ubuntu đều có cả hai).
+  apt-get install -y qt6-l10n-tools qt6-tools-dev > /dev/null 2>&1 || true
 fi
 
 echo "===== cmake configure + build (Release) ====="
@@ -84,7 +87,7 @@ else
 fi
 
 echo "===== Dọn công cụ build (giảm dung lượng ISO) ====="
-apt-get purge -y --autoremove cmake build-essential qt6-base-dev qtbase5-dev qt5-qmake qt6-l10n-tools qttools5-dev-tools 2>/dev/null || true
+apt-get purge -y --autoremove cmake build-essential qt6-base-dev qtbase5-dev qt5-qmake qt6-l10n-tools qt6-tools-dev qttools5-dev-tools 2>/dev/null || true
 rm -rf "$SRC_DIR/build"
 
 echo "===== Xong: hyggshi-welcome đã cài + autostart tại /etc/xdg/autostart ====="

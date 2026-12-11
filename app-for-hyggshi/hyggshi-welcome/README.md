@@ -7,12 +7,22 @@ Hyggshi Welcome is the first-run onboarding wizard for Hyggshi OS. It is a nativ
 1. Welcome
 2. Profile (display name + custom avatar)
 3. Network status
-4. Appearance
-5. Accessibility
-6. System check
-7. Update check
-8. Hyggshi OS features
-9. Ready
+4. Appearance (theme + wallpaper)
+5. Software (install profile, extra apps, optional Debian Testing)
+6. Accessibility
+7. System check
+8. Update check
+9. Hyggshi OS features
+10. Ready
+
+Everything is applied when the wizard finishes (**Get started**). **Skip**
+finishes immediately with the current choices (theme, accessibility, profile)
+but never installs software.
+
+While apt/flatpak/chfn run, the wizard stays responsive and locks navigation;
+the window cannot be closed mid-install. A single polkit prompt covers everything that needs root (account profile +
+software install), and Welcome also works as root in a live session (no pkexec
+needed).
 
 There is deliberately **no Language & Keyboard step**: language and keyboard
 layout are system-managed settings that follow one consistent path — the
@@ -34,6 +44,30 @@ user (the login name is shown read-only and is not renamed by Welcome):
   and registered in `/var/lib/AccountsService/users/<name>` (`Icon=`,
   `SystemAccount=false`, merged without dropping other keys), which is what
   the login screen and user menus read.
+
+## Accessibility page
+
+| Option | Applied on finish |
+| --- | --- |
+| Reduce motion | `enable-animations` (GNOME, Cinnamon) — written both ways |
+| Increase contrast | `high-contrast` (GNOME, Cinnamon), `HighContrast` GTK theme (MATE, XFCE) |
+| Larger text | `text-scaling-factor` 1.25 (GNOME, Cinnamon), 120 dpi (XFCE); Welcome itself always follows the setting |
+
+Contrast and larger text are only pushed when ticked; leaving them off never
+overwrites a choice the user or installer already made. gsettings keys that do
+not exist on the machine are skipped silently.
+
+## Software page notes
+
+- Profiles: **Full**, **Normal**, **Minimal**, **Custom**. `Normal` = FFmpeg, VLC,
+  LibreOffice.
+- On Debian, *Use Debian Testing packages* pins Testing for the ticked packages
+  only. Before installing, the apt simulation is checked: if any already
+  installed package outside the selection would be upgraded from Testing, the
+  install is blocked (exit 42) and nothing changes. The "latest kernel / latest
+  desktop" entries are only enabled when this option is on.
+- *System's root apt repository* rewrites `/etc/apt/sources.list`. The old file
+  is saved as `sources.list.hyggshi-bak` and restored if `apt-get update` fails.
 
 ## Persistence
 
@@ -62,6 +96,7 @@ Requirements:
 - CMake 3.16+
 - C++17 compiler
 - Qt 6 Widgets, or Qt 5 Widgets
+- Optional: Qt LinguistTools (Vietnamese catalog)
 
 Build:
 
@@ -71,23 +106,34 @@ cmake --build build -j$(nproc)
 sudo cmake --install build
 ```
 
-The update page only checks package availability and never installs packages or asks for administrator privileges. Network setup is delegated to the desktop's existing network tools.
+The update page only checks package availability and never installs packages or asks for administrator privileges. It understands `checkupdates` (Arch), `apt-get -s upgrade`, `dnf check-update` and `zypper list-updates` and reports how many packages can be updated. Network setup is delegated to the desktop's existing network tools.
 
 ## Language
 
-The app GUI text follows a fixed priority chain: **Vietnamese > English**.
-Vietnamese (the `tr()` source language) is always available, so the wizard
-renders Vietnamese on every system locale — English systems included: the
-Welcome UI deliberately does not follow `LANG`. English — the second entry
-of the chain — is used only when explicitly requested with
-`HYGGSHI_WELCOME_LANG=en`, served by `hyggshi-welcome_en.qm` (compiled by
-`lrelease` from `translations/hyggshi-welcome_en.ts` when Qt LinguistTools
-packages are present — `qt6-l10n-tools` / `qttools5-dev-tools`, installed
-best-effort by `app-for-hyggshi/welcome.sh`). If the `.qm` was not built,
-the app stays Vietnamese. The SYSTEM language continues to be owned
-elsewhere in one consistent flow: the Calamares `locale` module at install
-and the desktop's Region & Language settings afterwards.
+The first page has a language list (**English** / **Tiếng Việt**). Switching
+takes effect immediately, keeps the current page and every choice made so far,
+and is remembered in `welcome.conf` (`ui/language`). It only changes the
+wizard's own language; the SYSTEM language stays owned by the Calamares
+`locale` module at install time and the desktop's Region & Language settings
+afterwards.
 
+Priority at start-up: `HYGGSHI_WELCOME_LANG=en|vi` (environment) > the saved
+choice > English.
+
+The `tr()` source strings in `src/*.cpp` are **English**. Vietnamese is served
+by `hyggshi-welcome_vi.qm` (compiled by `lrelease` from
+`translations/hyggshi-welcome_vi.ts`, installed to
+`share/hyggshi/welcome/i18n`). The catalog is built only when Qt LinguistTools
+is present (`qt6-l10n-tools` + `qt6-tools-dev` for Qt 6, `qttools5-dev-tools`
+for Qt 5; installed best-effort by `app-for-hyggshi/welcome.sh`). Without it
+the language list is hidden and the app stays English.
+
+After changing any `tr()` text, refresh the catalog and translate the new
+entries:
+
+```bash
+lupdate-qt6 src -ts translations/hyggshi-welcome_vi.ts -no-obsolete
+```
 
 ## Autostart for new users
 
