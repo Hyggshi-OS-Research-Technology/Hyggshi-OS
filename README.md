@@ -61,7 +61,7 @@ Hyggshi OS utilizes GitHub Actions runners (`ubuntu-latest` and native container
 | `ubuntu_version` | Ubuntu release (when `distro=ubuntu`): `resolute`, `noble`, `jammy`, `focal` | `noble` |
 | `mint_version` | Linux Mint version (when `distro=linuxmint`): `22.3`, `22`, `21.3`, `21.2` | `22` |
 | `panel_style` | XFCE panel layout: `windows10`, `classic` | `windows10` |
-| `icon_theme` | System icon suite: `papirus`, `numix`, `breeze`, `adwaita`, `tela` | `papirus` |
+| `icon_theme` | System icon suite: `papirus`, `numix`, `breeze`, `adwaita`, `tela`, `hyggshi` (Hyggshi-Icons: Hyggshi logo, falls back to Tela/Papirus). On Linux Mint the default `papirus` becomes `hyggshi` and Mint's own icon themes (Mint-Y/X/L) and artwork packages are removed | `papirus` |
 | `feature_flags` | CSV feature toggles: `browser`, `office`, `autologin`, `autoscale`, `welcome`, `theme-daemon`, `auto-theme`, `arm64`, `oem` | `browser,autologin,autoscale,welcome,auto-theme` |
 | `wallpaper_url` | Direct URL for default desktop wallpaper image | _(repo asset)_ |
 | `logo_url` | Direct URL for distributor and system brand logo | _(repo asset)_ |

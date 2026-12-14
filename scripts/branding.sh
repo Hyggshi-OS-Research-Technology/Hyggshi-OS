@@ -6,6 +6,13 @@ set -e
 [ "$DEBUG_MODE" = "true" ] && set -x
 CHROOT=live-build/chroot
 
+# Linux Mint: icon theme mặc định là Hyggshi-Icons (khớp với desktop.sh —
+# giữ 2 đoạn này đồng bộ). Chỉ đổi khi giá trị còn là mặc định "papirus".
+: "${ICON_THEME:=papirus}"
+if [ "${BASE_DISTRO:-}" = "linuxmint" ] && [ "$ICON_THEME" = "papirus" ]; then
+  ICON_THEME="hyggshi"
+fi
+
 # ===== HCL: đọc config.ini làm nguồn version/codename =====
 # TRƯỚC ĐÂY: HYGGSHI_VERSION_ID/HYGGSHI_CODENAME chỉ tới từ input
 # workflow_dispatch (hoặc mặc định "1.0" + bảng HYGGSHI_CODENAMES cứng ở
@@ -297,6 +304,7 @@ case "${ICON_THEME:-papirus}" in
   breeze)  GREETER_ICON_THEME="Breeze-Dark" ;;
   adwaita) GREETER_ICON_THEME="Adwaita" ;;
   tela)    GREETER_ICON_THEME="Tela-dark" ;;
+  hyggshi) GREETER_ICON_THEME="Hyggshi-Icons" ;;
   *)       GREETER_ICON_THEME="Papirus-Dark" ;;
 esac
 
@@ -522,6 +530,76 @@ if [ -n "$LOGO_FILE" ]; then
         sudo cp --remove-destination -f "/tmp/logo-$size.png" "$DEBIAN_LOGOS_DIR/logo-text-version-$size.png" 2>/dev/null || true
       done
       echo "Đã ghi đè logo Hyggshi vào $DEBIAN_LOGOS_DIR"
+    fi
+
+    # 5. Linux Mint: thay MỌI logo Mint còn sót bằng logo Hyggshi.
+    # Các bước trên chỉ đổi icon tên distributor-logo*/debian-logo*; Mint
+    # dùng tên riêng (linuxmint-logo*, mint-logo*...) từ mint-artwork,
+    # mint-info-*, mintwelcome, plymouth mint-logo... nên quét theo tên file
+    # trong /usr/share rồi ghi đè đúng kích thước gốc (PNG) hoặc bằng SVG logo.
+    if [ "${BASE_DISTRO:-}" = "linuxmint" ]; then
+      echo "===== Linux Mint: thay logo Mint còn sót bằng logo Hyggshi ====="
+      MINT_LOGO_COUNT=0
+      while IFS= read -r mint_file; do
+        [ -f "$mint_file" ] || continue
+        case "$mint_file" in
+          */icons/Hyggshi-Icons/*|*/plymouth/themes/hyggshi-boot/*|*/usr/share/doc/*) continue ;;
+        esac
+        case "${mint_file##*.}" in
+          svg|SVG)
+            if [ -n "$LOGO_SVG_FILE" ] && [ -f "$LOGO_SVG_FILE" ]; then
+              sudo cp --remove-destination -f "$LOGO_SVG_FILE" "$mint_file" || continue
+            else
+              # Không có SVG nguồn: bọc PNG vào SVG để tên file/định dạng giữ nguyên.
+              MINT_B64="$(base64 -w0 /tmp/logo-256.png)"
+              printf '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="256" height="256" viewBox="0 0 256 256"><image width="256" height="256" xlink:href="data:image/png;base64,%s"/></svg>\n' "$MINT_B64" \
+                | sudo tee "$mint_file" > /dev/null || continue
+            fi
+            ;;
+          png|PNG)
+            MINT_DIMS="$(identify -format '%wx%h' "$mint_file" 2>/dev/null || true)"
+            [ -n "$MINT_DIMS" ] || MINT_DIMS="256x256"
+            convert "$LOGO_FILE" -background none -resize "$MINT_DIMS" -gravity center \
+              -extent "$MINT_DIMS" /tmp/mint-logo-repl.png 2>/dev/null || continue
+            sudo cp --remove-destination -f /tmp/mint-logo-repl.png "$mint_file" || continue
+            ;;
+          *) continue ;;
+        esac
+        MINT_LOGO_COUNT=$((MINT_LOGO_COUNT + 1))
+        echo "  logo Mint -> Hyggshi: ${mint_file#"$CHROOT"}"
+      done < <(find "$CHROOT/usr/share" -type f \
+        \( -iname '*linuxmint*logo*' -o -iname '*mint-logo*' -o -iname '*mintlogo*' -o -iname 'logo-mint*' \) \
+        \( -iname '*.png' -o -iname '*.svg' \) 2>/dev/null)
+      rm -f /tmp/mint-logo-repl.png
+      echo "Đã thay $MINT_LOGO_COUNT file logo Mint bằng logo Hyggshi."
+
+      # slick-greeter (màn hình đăng nhập Cinnamon của Mint) tự hiện logo
+      # Mint nếu không có "logo=" trong /etc/lightdm/slick-greeter.conf.
+      if [ -e "$CHROOT/usr/bin/slick-greeter" ] || [ -d "$CHROOT/usr/share/slick-greeter" ]; then
+        sudo mkdir -p "$CHROOT/etc/lightdm"
+        sudo python3 - "$CHROOT/etc/lightdm/slick-greeter.conf" "/usr/share/pixmaps/hyggshi-logo.png" "$GREETER_ICON_THEME" <<'SLICKPY'
+from pathlib import Path
+import sys
+
+conf, logo, icons = Path(sys.argv[1]), sys.argv[2], sys.argv[3]
+want = {"logo": logo, "icon-theme-name": icons}
+lines = conf.read_text(encoding="utf-8").splitlines() if conf.exists() else []
+if "[Greeter]" not in lines:
+    lines.insert(0, "[Greeter]")
+start = lines.index("[Greeter]") + 1
+end = next((i for i in range(start, len(lines)) if lines[i].startswith("[")), len(lines))
+for key, value in want.items():
+    for i in range(start, end):
+        if lines[i].partition("=")[0].strip() == key:
+            lines[i] = f"{key}={value}"
+            break
+    else:
+        lines.insert(end, f"{key}={value}")
+        end += 1
+conf.write_text("\n".join(lines) + "\n", encoding="utf-8")
+SLICKPY
+        echo "OK: slick-greeter dùng logo Hyggshi + icon theme $GREETER_ICON_THEME"
+      fi
     fi
 
     sudo chroot "$CHROOT" gtk-update-icon-cache -f /usr/share/icons/hicolor 2>/dev/null || true
@@ -836,6 +914,7 @@ case "$ICON_THEME" in
   breeze)  ICON_NAME="breeze" ;;
   adwaita) ICON_NAME="Adwaita" ;;
   tela)    ICON_NAME="Tela" ;;
+  hyggshi) ICON_NAME="Hyggshi-Icons" ;;
   *)       ICON_NAME="Papirus" ;;
 esac
 

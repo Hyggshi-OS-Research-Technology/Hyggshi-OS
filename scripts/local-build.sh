@@ -68,6 +68,9 @@ bash scripts/build.sh
 source "$GITHUB_ENV"
 
 sudo cp scripts/desktop.sh live-build/chroot/tmp/desktop.sh
+# Stage Hyggshi themes (gồm icon theme Hyggshi-Icons) cho desktop.sh — giống bước stage trong workflow.
+sudo rm -rf live-build/chroot/tmp/theme
+sudo cp -r iso-config/theme live-build/chroot/tmp/theme
 [ -f scripts/desktop-fluxbox.sh ] && sudo cp scripts/desktop-fluxbox.sh live-build/chroot/tmp/desktop-fluxbox.sh
 sudo cp scripts/kernel-tuning.sh live-build/chroot/tmp/kernel-tuning.sh
 # Stage the repository's complete Calamares configuration.
