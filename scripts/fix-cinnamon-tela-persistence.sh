@@ -3,6 +3,10 @@
 # Run inside chroot during image build.
 set -e
 
+# Icon theme mặc định cho Cinnamon: desktop.sh export CINNAMON_ICON_THEME
+# (Hyggshi-Icons trên Linux Mint, Tela ở các nền khác).
+ICON_THEME_NAME="${CINNAMON_ICON_THEME:-Tela}"
+
 install -d /usr/local/bin /etc/xdg/autostart
 
 cat > /usr/local/bin/hyggshi-apply-cinnamon-defaults <<'SCRIPT'
@@ -28,7 +32,7 @@ mkdir -p "$(dirname "$MARKER")"
 
 # Do not fail the login if a particular key is unavailable during session
 # startup; Cinnamon will load the values on its next settings refresh.
-gsettings set org.cinnamon.desktop.interface icon-theme 'Tela' 2>/dev/null || true
+gsettings set org.cinnamon.desktop.interface icon-theme '__HYGGSHI_ICON_THEME__' 2>/dev/null || true
 gsettings set org.cinnamon.desktop.interface gtk-theme 'Orchis' 2>/dev/null || true
 gsettings set org.cinnamon.desktop.interface cursor-theme 'Bibata-Modern-Classic' 2>/dev/null || true
 gsettings set org.cinnamon.theme name 'Orchis' 2>/dev/null || true
@@ -37,6 +41,7 @@ gsettings set org.cinnamon.desktop.wm.preferences theme 'Orchis' 2>/dev/null || 
 touch "$MARKER"
 exit 0
 SCRIPT
+sed -i "s/__HYGGSHI_ICON_THEME__/$ICON_THEME_NAME/g" /usr/local/bin/hyggshi-apply-cinnamon-defaults
 chmod 0755 /usr/local/bin/hyggshi-apply-cinnamon-defaults
 
 cat > /etc/xdg/autostart/hyggshi-cinnamon-defaults.desktop <<'DESKTOP'
@@ -64,7 +69,7 @@ system-db:local
 PROFILE
 cat > /etc/dconf/db/local.d/01-hyggshi-cinnamon-theme <<'DCONF'
 [org/cinnamon/desktop/interface]
-icon-theme='Tela'
+icon-theme='__HYGGSHI_ICON_THEME__'
 gtk-theme='Orchis'
 cursor-theme='Bibata-Modern-Classic'
 
@@ -74,6 +79,7 @@ theme='Orchis'
 [org/cinnamon/theme]
 name='Orchis'
 DCONF
+sed -i "s/__HYGGSHI_ICON_THEME__/$ICON_THEME_NAME/g" /etc/dconf/db/local.d/01-hyggshi-cinnamon-theme
 command -v dconf >/dev/null 2>&1 && dconf update || true
 
-echo "OK: Cinnamon Tela persistence guard installed."
+echo "OK: Cinnamon icon persistence guard installed ($ICON_THEME_NAME)."

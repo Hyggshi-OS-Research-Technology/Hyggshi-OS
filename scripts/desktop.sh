@@ -23,6 +23,31 @@ source /tmp/arch.sh
 : "${AUTOLOGIN:=true}"
 : "${AUTOSCALE_DISPLAY:=true}"
 
+# Linux Mint: icon theme mặc định là Hyggshi-Icons (logo Hyggshi, kế thừa
+# Tela/Papirus), thay cho bộ icon Mint-Y/Mint-X/Mint-L (sẽ bị gỡ ở cuối
+# script này). Chỉ đổi khi người build để nguyên giá trị mặc định "papirus";
+# nếu đã chọn numix/breeze/adwaita/tela/hyggshi thì giữ đúng lựa chọn đó.
+: "${ICON_THEME:=papirus}"
+if [ "$BASE_DISTRO" = "linuxmint" ] && [ "$ICON_THEME" = "papirus" ]; then
+  ICON_THEME="hyggshi"
+fi
+
+# Cài icon theme Hyggshi-Icons từ /tmp/theme (được workflow stage từ
+# iso-config/theme/Hyggshi-Icons). Trả về 0 nếu cài thành công.
+install_hyggshi_icons() {
+  local src="/tmp/theme/Hyggshi-Icons" dst="/usr/share/icons/Hyggshi-Icons"
+  if [ ! -f "$src/index.theme" ]; then
+    echo "⚠️  $src/index.theme không tồn tại — bỏ qua Hyggshi-Icons (kiểm tra iso-config/theme/Hyggshi-Icons)."
+    return 1
+  fi
+  rm -rf "$dst"
+  cp -a "$src" "$dst"
+  command -v gtk-update-icon-cache > /dev/null 2>&1 \
+    && gtk-update-icon-cache -f -q "$dst" 2>/dev/null || true
+  echo "OK: đã cài icon theme Hyggshi-Icons vào $dst"
+  return 0
+}
+
 if [ "$BASE_DISTRO" = "alpine" ]; then
   echo "LỖI: desktop.sh này chỉ hỗ trợ apt/dpkg (Debian/Ubuntu/Mint)."
   echo "Alpine dùng apk + OpenRC nên cần một alpine-desktop.sh riêng (apk add xfce4 lightdm ...)."
@@ -877,6 +902,11 @@ LXQTMIMEOF
           echo "⚠️  Clone Tela-icon-theme thất bại — bỏ qua, giữ icon mặc định (Papirus)."
         fi
         ;;
+      hyggshi)
+        # Hyggshi-Icons kế thừa Papirus cho phần icon còn lại.
+        apt-get install -y papirus-icon-theme
+        install_hyggshi_icons || echo "⚠️  Hyggshi-Icons lỗi — giữ Papirus."
+        ;;
       *)       apt-get install -y papirus-icon-theme ;;
     esac
     ;;
@@ -953,6 +983,18 @@ LXQTMIMEOF
     command -v gtk-update-icon-cache > /dev/null 2>&1 \
       && gtk-update-icon-cache -f /usr/share/icons/Tela 2>/dev/null || true
 
+    # Icon theme mặc định của Cinnamon: Hyggshi-Icons khi ICON_THEME=hyggshi
+    # (mặc định trên Linux Mint), ngược lại giữ Tela như cũ.
+    CINNAMON_ICON_THEME="Tela"
+    if [ "$ICON_THEME" = "hyggshi" ]; then
+      if install_hyggshi_icons; then
+        CINNAMON_ICON_THEME="Hyggshi-Icons"
+      else
+        echo "⚠️  Hyggshi-Icons không cài được — Cinnamon dùng Tela."
+      fi
+    fi
+    export CINNAMON_ICON_THEME
+
     # ===== Hyggshi-Light / Hyggshi-Dark (theme riêng của Hyggshi OS) =====
     # Nguồn: /tmp/theme/Hyggshi-Light|Hyggshi-Dark, được yml stage từ
     # iso-config/theme/ (xem "Copy scripts vào chroot"). Đây chính là 2
@@ -1014,7 +1056,7 @@ EOF
     cat <<EOF > /etc/dconf/db/local.d/01-hyggshi-theme
 [org/cinnamon/desktop/interface]
 gtk-theme='$HYGGSHI_DEFAULT_GTK_THEME'
-icon-theme='Tela'
+icon-theme='$CINNAMON_ICON_THEME'
 cursor-theme='Bibata-Modern-Classic'
 
 [org/cinnamon/desktop/wm/preferences]
@@ -1075,7 +1117,7 @@ PY
     # the newly installed Cinnamon user. It runs only once and then leaves the
     # user's later theme choices untouched.
     if [ -f /tmp/fix-cinnamon-tela-persistence.sh ]; then
-      bash /tmp/fix-cinnamon-tela-persistence.sh
+      CINNAMON_ICON_THEME="$CINNAMON_ICON_THEME" bash /tmp/fix-cinnamon-tela-persistence.sh
     fi
     ;;
 
@@ -1103,6 +1145,11 @@ PY
         else
           echo "⚠️  Clone Tela-icon-theme thất bại — bỏ qua, giữ icon mặc định (Papirus)."
         fi
+        ;;
+      hyggshi)
+        # Hyggshi-Icons kế thừa Papirus cho phần icon còn lại.
+        apt-get install -y papirus-icon-theme
+        install_hyggshi_icons || echo "⚠️  Hyggshi-Icons lỗi — giữ Papirus."
         ;;
       *)       apt-get install -y papirus-icon-theme ;;
     esac
@@ -2643,6 +2690,58 @@ if [ "$BASE_DISTRO" = "debian" ]; then
     echo "Mask service '$svc' cho edition '$EDITION'"
     systemctl mask "$svc" 2>/dev/null || true
   done
+fi
+
+# ===== Linux Mint: gỡ icon theme + artwork của Mint =====
+# Mint repo kéo theo mint-y-icons / mint-x-icons / mint-l-icons (icon theme)
+# và mint-artwork / mint-backgrounds-* / mint-themes (logo, hình nền, theme
+# Mint). Hyggshi OS dùng Hyggshi-Icons + logo Hyggshi nên gỡ chúng đi.
+# An toàn: mô phỏng trước (apt-get -s) và HUỶ việc gỡ nếu nó kéo theo gỡ
+# desktop/greeter/installer — khi đó chỉ xoá thư mục icon theme Mint và ghim
+# apt để không bị cài lại.
+if [ "$BASE_DISTRO" = "linuxmint" ]; then
+  echo "===== Gỡ icon theme + artwork của Linux Mint ====="
+  MINT_ICON_PKGS="mint-y-icons mint-x-icons mint-l-icons"
+  MINT_ART_PKGS="mint-artwork mint-backgrounds-wilma mint-backgrounds-xia mint-backgrounds-zena mint-backgrounds-virginia mint-backgrounds-victoria mint-backgrounds-vera mint-backgrounds-vanessa mint-backgrounds-una mint-backgrounds-ulyana mint-backgrounds-ulyssa mint-backgrounds-uma mint-themes mint-y-theme"
+  MINT_REMOVE_CANDIDATES=""
+  for pkg in $MINT_ICON_PKGS $MINT_ART_PKGS; do
+    dpkg -s "$pkg" > /dev/null 2>&1 && MINT_REMOVE_CANDIDATES="$MINT_REMOVE_CANDIDATES $pkg"
+  done
+  if [ -n "$MINT_REMOVE_CANDIDATES" ]; then
+    echo "Gói Mint tìm thấy:$MINT_REMOVE_CANDIDATES"
+    MINT_SIM="$(apt-get -s purge $MINT_REMOVE_CANDIDATES 2>/dev/null | grep '^Remv ' || true)"
+    # Những gói KHÔNG được phép bị kéo theo khi gỡ.
+    if echo "$MINT_SIM" | grep -Eq '^Remv (cinnamon|cinnamon-core|cinnamon-common|cinnamon-desktop-environment|nemo|lightdm|slick-greeter|calamares|ubuntu-desktop|xfce4|lxqt|task-)'; then
+      echo "⚠️  Gỡ gói Mint sẽ kéo theo gỡ desktop/installer — bỏ qua purge, chỉ xoá thư mục icon theme Mint."
+    else
+      apt-get purge -y $MINT_REMOVE_CANDIDATES || echo "⚠️  apt purge gói Mint lỗi — sẽ xoá thư mục icon theme Mint thủ công."
+    fi
+  else
+    echo "Không có gói icon/artwork Mint nào được cài."
+  fi
+
+  # Ghim để apt không tự kéo lại các gói này (kể cả qua Recommends).
+  mkdir -p /etc/apt/preferences.d
+  {
+    for pkg in $MINT_ICON_PKGS $MINT_ART_PKGS; do
+      printf 'Package: %s\nPin: release *\nPin-Priority: -1\n\n' "$pkg"
+    done
+  } > /etc/apt/preferences.d/99-hyggshi-no-mint-artwork
+
+  # Xoá sạch thư mục icon theme Mint còn sót (kể cả khi purge bị bỏ qua).
+  for d in /usr/share/icons/Mint-*; do
+    [ -d "$d" ] && { echo "Xoá $d"; rm -rf "$d"; }
+  done
+  rm -rf /usr/share/linuxmint/logos 2>/dev/null || true
+
+  # Icon theme mặc định không được trỏ về Mint-* nữa (dconf/gsettings override).
+  if grep -rlE "icon-theme='Mint-" /etc/dconf /usr/share/glib-2.0/schemas 2>/dev/null | grep -q .; then
+    echo "⚠️  Còn cấu hình trỏ về icon theme Mint trong dconf/schemas — kiểm tra lại:"
+    grep -rnE "icon-theme='Mint-" /etc/dconf /usr/share/glib-2.0/schemas 2>/dev/null || true
+  fi
+  command -v gtk-update-icon-cache > /dev/null 2>&1 \
+    && gtk-update-icon-cache -f -q /usr/share/icons/hicolor 2>/dev/null || true
+  command -v dconf > /dev/null 2>&1 && dconf update 2>/dev/null || true
 fi
 
 if mountpoint -q /var/cache/apt/archives; then

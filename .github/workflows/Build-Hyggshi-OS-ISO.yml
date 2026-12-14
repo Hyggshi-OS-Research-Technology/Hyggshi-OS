@@ -82,10 +82,10 @@ on:
         options: [windows10, classic]
         default: "windows10"
       icon_theme:
-        description: "Bộ icon (áp dụng cho XFCE/LXQt; Cinnamon luôn dùng Tela riêng, xem desktop.sh)"
+        description: "Bộ icon (áp dụng cho XFCE/LXQt; Cinnamon mặc định Tela, xem desktop.sh). hyggshi = Hyggshi-Icons (logo Hyggshi, kế thừa Tela/Papirus); trên Linux Mint, 'papirus' (mặc định) tự đổi thành hyggshi"
         required: false
         type: choice
-        options: [papirus, numix, breeze, adwaita, tela]
+        options: [papirus, numix, breeze, adwaita, tela, hyggshi]
         default: "papirus"
       username:
         description: "Username mặc định trong live session"
