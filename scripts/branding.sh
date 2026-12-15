@@ -581,7 +581,8 @@ if [ -n "$LOGO_FILE" ]; then
         MINT_LOGO_COUNT=$((MINT_LOGO_COUNT + 1))
         echo "  logo Mint -> Hyggshi: ${mint_file#"$CHROOT"}"
       done < <(find "$CHROOT/usr/share" -type f \
-        \( -iname '*linuxmint*logo*' -o -iname '*mint-logo*' -o -iname '*mintlogo*' -o -iname 'logo-mint*' \) \
+        \( -iname '*linuxmint*logo*' -o -iname '*mint-logo*' -o -iname '*mintlogo*' -o -iname 'logo-mint*' \
+           -o -path '*/usr/share/cinnamon/theme/menu.*' \) \
         \( -iname '*.png' -o -iname '*.svg' \) 2>/dev/null)
       rm -f /tmp/mint-logo-repl.png
       echo "Đã thay $MINT_LOGO_COUNT file logo Mint bằng logo Hyggshi."

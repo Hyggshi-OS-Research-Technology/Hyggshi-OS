@@ -1073,6 +1073,28 @@ picture-uri-dark='file:///usr/share/backgrounds/hyggshi/Verdant-Valley.png'
 picture-options='zoom'
 EOF
 
+    # Linux Mint: dconf system-db ở trên không đủ chắc (nền desktop từng bị
+    # đen, theme Mint vẫn thắng). Đặt thêm cùng giá trị ở tầng GSettings
+    # schema bằng override "99_" (thắng override "90_" của Mint) để style
+    # Hyggshi (theme + icon + cursor) luôn được áp ngay phiên đầu tiên.
+    if [ "$BASE_DISTRO" = "linuxmint" ]; then
+      cat <<EOF > /usr/share/glib-2.0/schemas/99_hyggshi-theme.gschema.override
+[org.cinnamon.desktop.interface]
+gtk-theme='$HYGGSHI_DEFAULT_GTK_THEME'
+icon-theme='$CINNAMON_ICON_THEME'
+cursor-theme='Bibata-Modern-Classic'
+
+[org.cinnamon.desktop.wm.preferences]
+theme='$HYGGSHI_DEFAULT_GTK_THEME'
+
+[org.cinnamon.theme]
+name='$HYGGSHI_DEFAULT_GTK_THEME'
+EOF
+      glib-compile-schemas /usr/share/glib-2.0/schemas \
+        && echo "OK: schema override style Hyggshi ($HYGGSHI_DEFAULT_GTK_THEME / $CINNAMON_ICON_THEME)" \
+        || echo "⚠️  glib-compile-schemas lỗi — chỉ còn dconf system-db."
+    fi
+
     # Seed an intentional, fixed workspace layout for new users. Values live
     # in config.ini so the workspace setup stays editable with the rest of HCL.
     python3 - <<'PY'
