@@ -6,11 +6,11 @@ set -e
 [ "$DEBUG_MODE" = "true" ] && set -x
 CHROOT=live-build/chroot
 
-# Linux Mint: icon theme mặc định là Hyggshi-Icons (khớp với desktop.sh —
-# giữ 2 đoạn này đồng bộ). Chỉ đổi khi giá trị còn là mặc định "papirus".
+# Linux Mint: icon theme mặc định là Tela (khớp với desktop.sh — giữ 2 đoạn
+# này đồng bộ). Chỉ đổi khi giá trị còn là mặc định "papirus".
 : "${ICON_THEME:=papirus}"
 if [ "${BASE_DISTRO:-}" = "linuxmint" ] && [ "$ICON_THEME" = "papirus" ]; then
-  ICON_THEME="hyggshi"
+  ICON_THEME="tela"
 fi
 
 # ===== HCL: đọc config.ini làm nguồn version/codename =====
@@ -147,6 +147,17 @@ picture-options='zoom'
 EOF
     sudo chroot "$CHROOT" dconf update || \
       echo "WARNING: dconf update failed; Mint may apply the wallpaper on first login instead."
+
+    # Lớp dự phòng thứ 2: đặt mặc định ngay ở tầng GSettings schema (override
+    # "99_" thắng override Mint "90_..."), không phụ thuộc dconf profile/db.
+    # Desktop từng hiện nền đen dù đã có dconf default ở trên.
+    sudo tee "$CHROOT/usr/share/glib-2.0/schemas/99_hyggshi-wallpaper.gschema.override" > /dev/null <<'SCHEMAEOF'
+[org.cinnamon.desktop.background]
+picture-uri='file:///usr/share/backgrounds/hyggshi/Verdant-Valley.png'
+picture-options='zoom'
+SCHEMAEOF
+    sudo chroot "$CHROOT" glib-compile-schemas /usr/share/glib-2.0/schemas || \
+      echo "WARNING: glib-compile-schemas failed; schema-level wallpaper default not applied."
     echo "OK: Linux Mint Cinnamon system default wallpaper set to Verdant Valley"
   fi
 else
@@ -397,15 +408,17 @@ import sys
 info = Path(sys.argv[1])
 description = sys.argv[2].replace('"', '\\"')
 lines = info.read_text(encoding="utf-8").splitlines()
+# System Info hiển thị "<DESCRIPTION> <EDITION> Edition" -> "... Mint Edition"
+values = {"DESCRIPTION": description, "GRUB_TITLE": description, "EDITION": "Mint"}
 updated = set()
 for index, line in enumerate(lines):
     key, separator, _value = line.partition("=")
-    if separator and key in {"DESCRIPTION", "GRUB_TITLE"}:
-        lines[index] = f'{key}="{description}"'
+    if separator and key in values:
+        lines[index] = f'{key}="{values[key]}"'
         updated.add(key)
-for key in ("DESCRIPTION", "GRUB_TITLE"):
+for key, value in values.items():
     if key not in updated:
-        lines.append(f'{key}="{description}"')
+        lines.append(f'{key}="{value}"')
 info.write_text("\n".join(lines) + "\n", encoding="utf-8")
 PY
   echo "OK: branded /etc/linuxmint/info as $PRETTY_NAME"
@@ -1145,6 +1158,11 @@ apply_wallpaper_cinnamon() {
   # Verdant Valley của Hyggshi OS. Khi hyggshi-welcome truyền $1 (ví dụ
   # car-light.png / car-Dark.png), giữ lựa chọn theme của user.
   if [ -z "$1" ] && [ -f "/usr/share/backgrounds/hyggshi/Verdant-Valley.png" ]; then
+    # Chờ Cinnamon chạy xong, rồi reset trước khi set: nếu giá trị hiện tại
+    # đã trùng thì gsettings không phát tín hiệu đổi và nền vẫn đen.
+    wait_for_de_process cinnamon
+    gsettings reset org.cinnamon.desktop.background picture-uri 2>>"$LOG"
+    sleep 1
     gsettings set org.cinnamon.desktop.background picture-uri \
       "file:///usr/share/backgrounds/hyggshi/Verdant-Valley.png" 2>>"$LOG"
     gsettings set org.cinnamon.desktop.background picture-options 'zoom' 2>>"$LOG"

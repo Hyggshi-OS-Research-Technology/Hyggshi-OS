@@ -23,13 +23,13 @@ source /tmp/arch.sh
 : "${AUTOLOGIN:=true}"
 : "${AUTOSCALE_DISPLAY:=true}"
 
-# Linux Mint: icon theme mặc định là Hyggshi-Icons (logo Hyggshi, kế thừa
-# Tela/Papirus), thay cho bộ icon Mint-Y/Mint-X/Mint-L (sẽ bị gỡ ở cuối
-# script này). Chỉ đổi khi người build để nguyên giá trị mặc định "papirus";
-# nếu đã chọn numix/breeze/adwaita/tela/hyggshi thì giữ đúng lựa chọn đó.
+# Linux Mint: icon theme mặc định là Tela, thay cho bộ icon Mint-Y/Mint-X/
+# Mint-L (sẽ bị gỡ ở cuối script này). Chỉ đổi khi người build để nguyên giá
+# trị mặc định "papirus"; nếu đã chọn numix/breeze/adwaita/tela/hyggshi thì
+# giữ đúng lựa chọn đó.
 : "${ICON_THEME:=papirus}"
 if [ "$BASE_DISTRO" = "linuxmint" ] && [ "$ICON_THEME" = "papirus" ]; then
-  ICON_THEME="hyggshi"
+  ICON_THEME="tela"
 fi
 
 # Cài icon theme Hyggshi-Icons từ /tmp/theme (được workflow stage từ
@@ -2690,6 +2690,22 @@ if [ "$BASE_DISTRO" = "debian" ]; then
     echo "Mask service '$svc' cho edition '$EDITION'"
     systemctl mask "$svc" 2>/dev/null || true
   done
+fi
+
+# ===== Cinnamon: nút menu trên panel dùng logo Hyggshi =====
+# Applet menu@cinnamon.org mặc định hiện logo kiểu Mint/Cinnamon (không phải
+# icon theme nên không bị đổi khi gỡ Mint-Y). Ghi cấu hình applet (instance 0
+# trong layout mặc định) để dùng ảnh logo Hyggshi do branding.sh ghi vào
+# /usr/share/pixmaps/hyggshi-logo.png.
+if [ "$DE" = "cinnamon" ]; then
+  MENU_CFG_JSON='{"menu-icon-custom":{"type":"switch","default":false,"value":true},"menu-icon":{"type":"iconfilechooser","default":"","value":"/usr/share/pixmaps/hyggshi-logo.png"}}'
+  for cfg_home in /etc/skel "/home/$OS_USERNAME"; do
+    [ -d "$cfg_home" ] || continue
+    mkdir -p "$cfg_home/.config/cinnamon/spices/menu@cinnamon.org"
+    printf '%s\n' "$MENU_CFG_JSON" > "$cfg_home/.config/cinnamon/spices/menu@cinnamon.org/0.json"
+  done
+  [ -d "/home/$OS_USERNAME" ] && chown -R "$OS_USERNAME:$OS_USERNAME" "/home/$OS_USERNAME/.config" 2>/dev/null || true
+  echo "OK: Cinnamon menu applet dùng logo Hyggshi."
 fi
 
 # ===== Linux Mint: gỡ icon theme + artwork của Mint =====
