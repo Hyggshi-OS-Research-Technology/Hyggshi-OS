@@ -397,15 +397,17 @@ import sys
 info = Path(sys.argv[1])
 description = sys.argv[2].replace('"', '\\"')
 lines = info.read_text(encoding="utf-8").splitlines()
+# System Info hiển thị "<DESCRIPTION> <EDITION> Edition" -> "... Mint Edition"
+values = {"DESCRIPTION": description, "GRUB_TITLE": description, "EDITION": "Mint"}
 updated = set()
 for index, line in enumerate(lines):
     key, separator, _value = line.partition("=")
-    if separator and key in {"DESCRIPTION", "GRUB_TITLE"}:
-        lines[index] = f'{key}="{description}"'
+    if separator and key in values:
+        lines[index] = f'{key}="{values[key]}"'
         updated.add(key)
-for key in ("DESCRIPTION", "GRUB_TITLE"):
+for key, value in values.items():
     if key not in updated:
-        lines.append(f'{key}="{description}"')
+        lines.append(f'{key}="{value}"')
 info.write_text("\n".join(lines) + "\n", encoding="utf-8")
 PY
   echo "OK: branded /etc/linuxmint/info as $PRETTY_NAME"
