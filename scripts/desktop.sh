@@ -677,6 +677,28 @@ if command -v systemctl >/dev/null 2>&1; then
   systemctl enable NetworkManager 2>/dev/null || systemctl enable NetworkManager.service 2>/dev/null || true
 fi
 
+# Ubuntu/Mint (noble) ship /usr/lib/NetworkManager/conf.d/
+# 10-globally-managed-devices.conf với "unmanaged-devices=*,except:type:wifi,..."
+# — NetworkManager KHÔNG quản lý Ethernet (việc đó dành cho netplan/ubuntu-
+# desktop). Bản build debootstrap không có cấu hình netplan nên Ethernet/VM
+# NIC hiện "unmanaged" trong nmcli, link DOWN, không có IP/DNS.
+# File cùng tên trong /etc/NetworkManager/conf.d (rỗng) che file của /usr/lib,
+# nên NetworkManager quản lý mọi thiết bị. Vô hại trên Debian (không có file
+# gốc để che).
+mkdir -p /etc/NetworkManager/conf.d
+: > /etc/NetworkManager/conf.d/10-globally-managed-devices.conf
+# Nếu netplan có mặt, trỏ renderer về NetworkManager để netplan không tạo cấu
+# hình networkd/unmanaged đè lên.
+if command -v netplan >/dev/null 2>&1 || [ -d /etc/netplan ]; then
+  mkdir -p /etc/netplan
+  cat > /etc/netplan/01-network-manager-all.yaml <<'NETPLAN'
+network:
+  version: 2
+  renderer: NetworkManager
+NETPLAN
+  chmod 600 /etc/netplan/01-network-manager-all.yaml
+fi
+
 echo "===== Bluetooth + tiện ích quản lý mạng không dây (mọi distro) ====="
 # bluez (daemon/stack Bluetooth thật sự) trước giờ KHÔNG được cài ở đâu
 # trong toàn bộ build — mục "Bluetooth Manager" hiện trong menu (do
