@@ -23,13 +23,13 @@ source /tmp/arch.sh
 : "${AUTOLOGIN:=true}"
 : "${AUTOSCALE_DISPLAY:=true}"
 
-# Linux Mint: icon theme mặc định là Hyggshi-Icons (logo Hyggshi, kế thừa
-# Tela/Papirus), thay cho bộ icon Mint-Y/Mint-X/Mint-L (sẽ bị gỡ ở cuối
-# script này). Chỉ đổi khi người build để nguyên giá trị mặc định "papirus";
-# nếu đã chọn numix/breeze/adwaita/tela/hyggshi thì giữ đúng lựa chọn đó.
+# Linux Mint: icon theme mặc định là Tela, thay cho bộ icon Mint-Y/Mint-X/
+# Mint-L (sẽ bị gỡ ở cuối script này). Chỉ đổi khi người build để nguyên giá
+# trị mặc định "papirus"; nếu đã chọn numix/breeze/adwaita/tela/hyggshi thì
+# giữ đúng lựa chọn đó.
 : "${ICON_THEME:=papirus}"
 if [ "$BASE_DISTRO" = "linuxmint" ] && [ "$ICON_THEME" = "papirus" ]; then
-  ICON_THEME="hyggshi"
+  ICON_THEME="tela"
 fi
 
 # Cài icon theme Hyggshi-Icons từ /tmp/theme (được workflow stage từ
