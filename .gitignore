@@ -21,3 +21,6 @@ dbx.*
 MOK.*
 secureboot/keys/
 /secureboot/
+
+# NexCode IDE data
+.nexcode

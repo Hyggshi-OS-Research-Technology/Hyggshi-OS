@@ -63,6 +63,26 @@ for fc in d.get('file_copies', []):
     if [ -n "$HCL_CFG_GREETER_SRC" ]; then
       echo "  -> LightDM Greeter GTK CSS lấy từ config.ini: $HCL_CFG_GREETER_SRC -> ${HCL_CFG_GREETER_TGT:-$GREETER_THEME_DIR/gtk.css}"
     fi
+    HCL_CFG_XFCE_THEME="$(python3 -c "
+import configparser, sys
+cp = configparser.ConfigParser(inline_comment_prefixes=(';',), strict=False)
+cp.read(sys.argv[1], encoding='utf-8')
+if cp.has_section('package.theme'):
+    sec = cp['package.theme']
+    base = sec.get('theme-xfce-name', 'Colloid').strip().strip('\"\'') or 'Colloid'
+    light = sec.get('theme-xfce-light-enabled', 'false').strip().lower() == 'true'
+    dark  = sec.get('theme-xfce-dark-enabled', 'true').strip().lower() == 'true'
+    if light and not dark:
+        print(f'{base}-Light')
+    elif dark:
+        print(f'{base}-Dark')
+    else:
+        print(f'{base}-Dark')
+" "$HCL_CONFIG_FILE" 2>/dev/null || true)"
+    if [ -n "$HCL_CFG_XFCE_THEME" ]; then
+      XFCE_THEME_NAME="$HCL_CFG_XFCE_THEME"
+      echo "  -> XFCE_THEME_NAME lấy từ config.ini: $XFCE_THEME_NAME"
+    fi
   else
     echo "!! HCL: config.ini có lỗi validate (xem log ở trên) — bỏ qua, dùng input/mặc định như cũ." >&2
   fi
@@ -1006,11 +1026,26 @@ else
   echo "Bỏ qua tạo $SKEL/xfce4-desktop.xml (không có wallpaper.png thật) — giữ wallpaper mặc định của DE gốc."
 fi
 
-# NOTE: GTK ThemeName trỏ vào Skeuos-Blue-Dark (GTK3/4), xfwm4 sẽ dùng
-# Skeuos-Blue-Dark-XFWM (window decoration) — cả hai được cài bởi desktop.sh
-# từ repo daniruiz/skeuos-gtk. ThemeName ở đây xác định GTK widget style;
-# window decoration xác định bởi `theme` trong channel xfwm4 bên dưới.
-#
+# NOTE: GTK ThemeName và xfwm4 theme cùng trỏ vào Colloid-Light / Colloid-Dark
+# (chọn mặc định qua [package.theme] trong iso-config/config/config.ini;
+# mặc định Colloid-Dark). Cả 2 biến thể Light & Dark đều được cài bởi desktop.sh
+# từ repo vinceliuice/Colloid-gtk-theme kèm asset xfwm4.
+XFCE_GTK_THEME="${XFCE_THEME_NAME:-Colloid-Dark}"
+XFCE_WM_THEME="$XFCE_GTK_THEME"
+if [ ! -d "$CHROOT/usr/share/themes/$XFCE_GTK_THEME" ]; then
+  if [ -d "$CHROOT/usr/share/themes/Colloid-Dark" ]; then
+    XFCE_GTK_THEME="Colloid-Dark"
+    XFCE_WM_THEME="Colloid-Dark"
+  elif [ -d "$CHROOT/usr/share/themes/Colloid-Light" ]; then
+    XFCE_GTK_THEME="Colloid-Light"
+    XFCE_WM_THEME="Colloid-Light"
+  else
+    XFCE_GTK_THEME="Adwaita"
+    XFCE_WM_THEME="Default"
+    echo "⚠️  Không thấy Colloid theme trong chroot — fallback GTK=$XFCE_GTK_THEME, XFWM4=$XFCE_WM_THEME."
+  fi
+fi
+
 # If you also want the switch itself to render ON in the live dialog,
 # find its exact xfconf property first:
 #   xfconf-query -c xsettings -lv > /tmp/before.txt
@@ -1023,7 +1058,7 @@ cat <<XML | sudo tee "$SKEL/xsettings.xml" > /dev/null
 <channel name="xsettings" version="1.0">
   <property name="Net" type="empty">
     <property name="IconThemeName" type="string" value="$ICON_NAME"/>
-    <property name="ThemeName" type="string" value="Skeuos-Blue-Dark"/>
+    <property name="ThemeName" type="string" value="$XFCE_GTK_THEME"/>
   </property>
 </channel>
 XML
@@ -1045,7 +1080,7 @@ cat <<XML | sudo tee "$SKEL/xfwm4.xml" > /dev/null
 <?xml version="1.0" encoding="UTF-8"?>
 <channel name="xfwm4" version="1.0">
   <property name="general" type="empty">
-    <property name="theme" type="string" value="Skeuos-Blue-Dark-XFWM"/>
+    <property name="theme" type="string" value="$XFCE_WM_THEME"/>
     <property name="button_layout" type="string" value="O|SHMC"/>
     <property name="use_compositing" type="bool" value="true"/>
     <property name="show_frame_shadow" type="bool" value="true"/>

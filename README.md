@@ -147,7 +147,7 @@ python3 tools/hcl_debug_viewer.py iso-config/config/config.ini
 
 | Desktop Environment | Supported Bases | Display Manager | Default Configuration & Notes |
 |---|---|---|---|
-| **XFCE** | Debian, Ubuntu, Mint, Arch | LightDM | Windows 10 style taskbar, Whisker Menu, Papirus/Tela icons, Skeuos dark theme |
+| **XFCE** | Debian, Ubuntu, Mint, Arch | LightDM | Windows 10 style taskbar, Whisker Menu, Papirus/Tela icons, Colloid Light/Dark theme |
 | **KDE Plasma** | Debian, Ubuntu, Arch | SDDM | Modern Plasma workspace with optimized session defaults (Plasma 6 on Arch) |
 | **LXQt** | Debian, Ubuntu, Arch | SDDM | Ultra-lightweight Qt desktop with clean memory footprint |
 | **GNOME** | Debian, Ubuntu, Arch | GDM3 / GDM | Modern GNOME Shell with automated first-login extension installer |

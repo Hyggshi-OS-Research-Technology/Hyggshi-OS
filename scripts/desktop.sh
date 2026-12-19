@@ -1198,17 +1198,19 @@ PY
       *)       apt-get install -y papirus-icon-theme ;;
     esac
 
-    # GTK + XFWM4 theme Skeuos (daniruiz/skeuos-gtk) — skeuomorphic, hỗ trợ XFCE.
-    # Clone toàn repo (--depth=1) rồi chỉ copy 2 thư mục cần thiết vào
-    # /usr/share/themes để tránh 130 MB còn lại nằm trong ISO.
-    # BUG CŨ: clone không có fallback -> nếu GitHub rate-limit/timeout, `set -e`
-    # sẽ abort NGUYÊN build ở bước này (dù DE/package chính đã cài xong).
-    if git clone --depth=1 https://github.com/daniruiz/skeuos-gtk.git /tmp/skeuos-gtk; then
-      cp -a /tmp/skeuos-gtk/themes/Skeuos-Blue-Dark     /usr/share/themes/Skeuos-Blue-Dark
-      cp -a /tmp/skeuos-gtk/themes/Skeuos-Blue-Dark-XFWM /usr/share/themes/Skeuos-Blue-Dark-XFWM
-      rm -rf /tmp/skeuos-gtk
+    # GTK + XFWM4 theme Colloid (vinceliuice/Colloid-gtk-theme) — hiện đại,
+    # góc bo tròn, tương phản rõ, thân thiện UX cho XFCE. Cài cả 2 biến thể
+    # Colloid-Light và Colloid-Dark (gồm GTK2/3/4 + XFWM4) vào /usr/share/themes
+    # để người dùng chuyển đổi Light/Dark trực tiếp trong Appearance & Window Manager.
+    # Có fallback rõ ràng nếu clone/install lỗi để `set -e` không abort build.
+    apt-get install -y --no-install-recommends git sassc gtk2-engines-murrine > /dev/null 2>&1 \
+      || echo "⚠️  Không cài được deps build Colloid (sassc/gtk2-engines-murrine)."
+    if git clone --depth=1 https://github.com/vinceliuice/Colloid-gtk-theme.git /tmp/Colloid-gtk-theme; then
+      /tmp/Colloid-gtk-theme/install.sh -d /usr/share/themes --color light dark \
+        || echo "⚠️  Cài Colloid GTK theme thất bại — giữ GTK theme mặc định."
+      rm -rf /tmp/Colloid-gtk-theme
     else
-      echo "⚠️  Clone skeuos-gtk thất bại (mạng/rate-limit) — bỏ qua, giữ GTK theme mặc định."
+      echo "⚠️  Clone Colloid-gtk-theme thất bại (mạng/rate-limit) — bỏ qua, giữ GTK theme mặc định."
     fi
 
     echo "===== Hyggshi Sound Shortcut (phím tắt âm thanh + OSD cho XFCE) ====="
@@ -2852,9 +2854,11 @@ rm -f /var/cache/debconf/*-old /var/lib/dpkg/*-old 2>/dev/null || true
 rm -rf /var/cache/apt/archives/*.deb /tmp/* /var/tmp/* 2>/dev/null || true
 find /var/log -type f -exec truncate -s 0 {} \; 2>/dev/null || true
 
-# Skeuos đã được clone vào /tmp rồi copy ra, không còn .git thừa trong /usr/share/themes.
+# Colloid được cài vào /usr/share/themes rồi xoá repo /tmp, không còn .git thừa.
 # Dọn phòng chống thừa nếu có file .git sót lại.
-rm -rf /usr/share/themes/Skeuos-Blue-Dark/.git \
+rm -rf /usr/share/themes/Colloid-Light/.git \
+        /usr/share/themes/Colloid-Dark/.git \
+        /usr/share/themes/Skeuos-Blue-Dark/.git \
         /usr/share/themes/Skeuos-Blue-Dark-XFWM/.git 2>/dev/null || true
 
 echo "Checkpoint kernel CUỐI desktop.sh: $(ls /boot/vmlinuz-* 2>/dev/null || echo 'KHÔNG CÓ FILE')"

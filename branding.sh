@@ -687,10 +687,23 @@ else
   echo "Bỏ qua tạo $SKEL/xfce4-desktop.xml (không có wallpaper.png thật) — giữ wallpaper mặc định của DE gốc."
 fi
 
-# NOTE: GTK ThemeName trỏ vào Skeuos-Blue-Dark (GTK3/4), xfwm4 sẽ dùng
-# Skeuos-Blue-Dark-XFWM (window decoration) — cả hai được cài bởi desktop.sh
-# từ repo daniruiz/skeuos-gtk.
-#
+# NOTE: GTK ThemeName và xfwm4 theme cùng trỏ vào Colloid-Light / Colloid-Dark
+# (cả hai biến thể được cài bởi scripts/desktop.sh từ vinceliuice/Colloid-gtk-theme).
+XFCE_GTK_THEME="${XFCE_THEME_NAME:-Colloid-Dark}"
+XFCE_WM_THEME="$XFCE_GTK_THEME"
+if [ ! -d "$CHROOT/usr/share/themes/$XFCE_GTK_THEME" ]; then
+  if [ -d "$CHROOT/usr/share/themes/Colloid-Dark" ]; then
+    XFCE_GTK_THEME="Colloid-Dark"
+    XFCE_WM_THEME="Colloid-Dark"
+  elif [ -d "$CHROOT/usr/share/themes/Colloid-Light" ]; then
+    XFCE_GTK_THEME="Colloid-Light"
+    XFCE_WM_THEME="Colloid-Light"
+  else
+    XFCE_GTK_THEME="Adwaita"
+    XFCE_WM_THEME="Default"
+  fi
+fi
+
 # If you also want the switch itself to render ON in the live dialog,
 # find its exact xfconf property first:
 #   xfconf-query -c xsettings -lv > /tmp/before.txt
@@ -703,7 +716,7 @@ cat <<XML | sudo tee "$SKEL/xsettings.xml" > /dev/null
 <channel name="xsettings" version="1.0">
   <property name="Net" type="empty">
     <property name="IconThemeName" type="string" value="$ICON_NAME"/>
-    <property name="ThemeName" type="string" value="Skeuos-Blue-Dark"/>
+    <property name="ThemeName" type="string" value="$XFCE_GTK_THEME"/>
   </property>
 </channel>
 XML
@@ -712,7 +725,7 @@ cat <<XML | sudo tee "$SKEL/xfwm4.xml" > /dev/null
 <?xml version="1.0" encoding="UTF-8"?>
 <channel name="xfwm4" version="1.0">
   <property name="general" type="empty">
-    <property name="theme" type="string" value="Skeuos-Blue-Dark-XFWM"/>
+    <property name="theme" type="string" value="$XFCE_WM_THEME"/>
     <property name="button_layout" type="string" value="O|SHMC"/>
   </property>
 </channel>
