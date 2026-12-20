@@ -1686,9 +1686,9 @@ void MainWindow::checkForUpdates() {
   QString program;
   QStringList args;
   if (hasExecutable("checkupdates")) { program = "checkupdates"; }
-  else if (hasExecutable("apt-get")) { program = "apt-get"; args = {"-s", "upgrade"}; }
-  else if (hasExecutable("dnf")) { program = "dnf"; args = {"-q", "check-update"}; }
-  else if (hasExecutable("zypper")) { program = "zypper"; args = {"--non-interactive", "list-updates"}; }
+  else if (hasExecutable("apt-get")) { program = "apt-get"; args = QStringList{"-s", "upgrade"}; }
+  else if (hasExecutable("dnf")) { program = "dnf"; args = QStringList{"-q", "check-update"}; }
+  else if (hasExecutable("zypper")) { program = "zypper"; args = QStringList{"--non-interactive", "list-updates"}; }
 
   if (program.isEmpty()) {
     setUpdateStatus(tr("No update-checking tool found. Please use the desktop's System Updater."));
