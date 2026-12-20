@@ -229,6 +229,7 @@ jobs:
     if: ${{ needs.matrix-prep.outputs.has_debootstrap_bases == 'true' && github.event.inputs.distro != 'alpine' && github.event.inputs.distro != 'arch' && github.event.inputs.distro != 'fedora' }}
     strategy:
       fail-fast: false
+      max-parallel: 4
       matrix:
         distro: ${{ fromJson(needs.matrix-prep.outputs.base_matrix || '["debian"]') }}
         desktop: ${{ fromJson(needs.matrix-prep.outputs.matrix) }}
@@ -938,6 +939,7 @@ jobs:
       image: ${{ (github.event.inputs.alpine_version == 'v3.19' && 'alpine:3.19') || (github.event.inputs.alpine_version == 'edge' && 'alpine:edge') || 'alpine:3.20' }}
     strategy:
       fail-fast: false
+      max-parallel: 4
       matrix:
         arch: ${{ fromJson(needs.matrix-prep.outputs.arch_matrix || '["amd64"]') }}
     env:
@@ -1074,6 +1076,7 @@ jobs:
       options: --privileged
     strategy:
       fail-fast: false
+      max-parallel: 4
       matrix:
         arch: ${{ fromJson(needs.matrix-prep.outputs.arch_matrix || '["amd64"]') }}
     env:

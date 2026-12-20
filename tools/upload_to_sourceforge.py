@@ -30,6 +30,7 @@ Install dependency once:
 import argparse
 import getpass
 import os
+import random
 import sys
 import time
 
@@ -88,16 +89,36 @@ def connect(user: str, password: str | None, key_path: str | None, key_passphras
             if _looks_like_ed25519(key_path) else \
             paramiko.RSAKey.from_private_key_file(key_path, password=key_passphrase)
 
-    client.connect(
-        hostname=SF_HOST,
-        port=SF_PORT,
-        username=user,
-        password=password,
-        pkey=pkey,
-        look_for_keys=key_path is None and password is None,
-        allow_agent=key_path is None,
-        timeout=30,
-    )
+    # SourceForge's FRS often drops connections before the SSH banner when many
+    # CI jobs connect at the same time ("Error reading SSH protocol banner").
+    # Retry with exponential backoff + jitter and a longer banner timeout.
+    attempts = 8
+    for attempt in range(1, attempts + 1):
+        try:
+            client.connect(
+                hostname=SF_HOST,
+                port=SF_PORT,
+                username=user,
+                password=password,
+                pkey=pkey,
+                look_for_keys=key_path is None and password is None,
+                allow_agent=key_path is None,
+                timeout=60,
+                banner_timeout=120,
+                auth_timeout=60,
+            )
+            transport = client.get_transport()
+            if transport:
+                transport.set_keepalive(30)
+            return client
+        except (paramiko.SSHException, EOFError, OSError) as e:
+            if isinstance(e, paramiko.AuthenticationException):
+                raise  # wrong key: retrying will not help
+            if attempt == attempts:
+                raise
+            wait = min(300, 15 * 2 ** (attempt - 1)) + random.uniform(0, 15)
+            print(f"Connect attempt {attempt}/{attempts} failed: {e}. Retrying in {wait:.0f}s ...")
+            time.sleep(wait)
     return client
 
 
