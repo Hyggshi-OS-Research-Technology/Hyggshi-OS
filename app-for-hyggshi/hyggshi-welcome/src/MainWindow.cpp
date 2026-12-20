@@ -687,10 +687,10 @@ QWidget *MainWindow::buildNetworkPage() {
   settings->setCursor(Qt::PointingHandCursor);
   connect(refresh, &QPushButton::clicked, this, &MainWindow::refreshNetworkStatus);
   connect(settings, &QPushButton::clicked, this, [this]() {
-    if (hasExecutable("nm-connection-editor")) QProcess::startDetached("nm-connection-editor");
-    else if (hasExecutable("gnome-control-center")) QProcess::startDetached("gnome-control-center", {"network"});
-    else if (hasExecutable("systemsettings5")) QProcess::startDetached("systemsettings5");
-    else if (hasExecutable("systemsettings")) QProcess::startDetached("systemsettings");
+    if (hasExecutable("nm-connection-editor")) QProcess::startDetached("nm-connection-editor", QStringList{});
+    else if (hasExecutable("gnome-control-center")) QProcess::startDetached("gnome-control-center", QStringList{"network"});
+    else if (hasExecutable("systemsettings5")) QProcess::startDetached("systemsettings5", QStringList{});
+    else if (hasExecutable("systemsettings")) QProcess::startDetached("systemsettings", QStringList{});
   });
   row->addWidget(refresh);
   row->addWidget(settings);
@@ -1198,10 +1198,10 @@ QWidget *MainWindow::buildUpdatePage() {
   auto *open = new QPushButton(tr("Open System Updater"));
   open->setCursor(Qt::PointingHandCursor);
   connect(open, &QPushButton::clicked, this, []() {
-    if (hasExecutable("update-manager")) QProcess::startDetached("update-manager");
-    else if (hasExecutable("gnome-software")) QProcess::startDetached("gnome-software");
-    else if (hasExecutable("discover")) QProcess::startDetached("discover");
-    else if (hasExecutable("software-manager")) QProcess::startDetached("software-manager");
+    if (hasExecutable("update-manager")) QProcess::startDetached("update-manager", QStringList{});
+    else if (hasExecutable("gnome-software")) QProcess::startDetached("gnome-software", QStringList{});
+    else if (hasExecutable("discover")) QProcess::startDetached("discover", QStringList{});
+    else if (hasExecutable("software-manager")) QProcess::startDetached("software-manager", QStringList{});
   });
 
   layout->addWidget(title);
@@ -1246,11 +1246,11 @@ QWidget *MainWindow::buildFeaturesPage() {
       "padding:8px 22px; border-radius:6px; }"
       "QPushButton:hover { background:#7dbcff; }");
   connect(openAppCenter, &QPushButton::clicked, this, []() {
-    if (hasExecutable("hyggshi-app-center")) QProcess::startDetached("hyggshi-app-center");
-    else if (hasExecutable("gnome-software")) QProcess::startDetached("gnome-software");
-    else if (hasExecutable("discover")) QProcess::startDetached("discover");
-    else if (hasExecutable("pamac-manager")) QProcess::startDetached("pamac-manager");
-    else if (hasExecutable("software-manager")) QProcess::startDetached("software-manager");
+    if (hasExecutable("hyggshi-app-center")) QProcess::startDetached("hyggshi-app-center", QStringList{});
+    else if (hasExecutable("gnome-software")) QProcess::startDetached("gnome-software", QStringList{});
+    else if (hasExecutable("discover")) QProcess::startDetached("discover", QStringList{});
+    else if (hasExecutable("pamac-manager")) QProcess::startDetached("pamac-manager", QStringList{});
+    else if (hasExecutable("software-manager")) QProcess::startDetached("software-manager", QStringList{});
   });
 
   layout->addWidget(title);
